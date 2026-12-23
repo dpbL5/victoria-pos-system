@@ -91,6 +91,12 @@ describe('getVisibleMenuGroups', () => {
     ])
   })
 
+  it('chỉ có shifts.join: không thấy mục Ca làm (/shifts cần shifts.view)', () => {
+    const groups = getVisibleMenuGroups(['shifts.join', 'shifts.open'])
+    const hrefs = groups.flatMap((group) => group.items.map((item) => item.href))
+    expect(hrefs).not.toContain('/shifts')
+  })
+
   it('mọi bộ quyền đều vào được tab Thêm (/settings) từ sidebar', () => {
     for (const perms of [ALL_ADMIN, [], null, undefined]) {
       const hrefs = getVisibleMenuGroups(perms).flatMap((group) =>

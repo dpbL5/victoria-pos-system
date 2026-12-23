@@ -43,7 +43,7 @@ import {
   pausedSecondsUntil,
   toNumber,
 } from "./format";
-import { formatPromotionOption } from "./promotion-option";
+import { formatPromotionOption, type PromotionOption } from "./promotion-option";
 import { PaymentMethodPicker } from "./payment-method-picker";
 import { groupPausedSeconds } from "@/lib/sessions/ports";
 import { precalcPlayTime, type PrecalcPlayer, type PrecalcRule } from "./checkout-precalc";
@@ -57,7 +57,7 @@ import {
 } from "./checkout-player-picker";
 import { CheckoutItemLedger, stepperButton } from "./checkout-item-rows";
 import { ProductPickerSheet } from "./product-picker-sheet";
-import type { PlayTimeQuote, PendingSellItem, PromotionSnapshot, SessionPricingGroupDTO } from "@/types";
+import type { PlayTimeQuote, PendingSellItem, SessionPricingGroupDTO } from "@/types";
 import type { PaymentMethod, Product, SessionRow } from "./types";
 
 /**
@@ -204,6 +204,13 @@ interface PricingRuleOption {
   id: string;
   name: string;
   ratePerHour: number;
+  hourFrom?: number;
+  hourTo?: number | null;
+  daysOfWeek?: number[];
+  dayType?: 'WEEKDAY' | 'WEEKEND' | null;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+  createdAt?: string;
   tiers: { minHours: number; ratePerHour: number }[];
 }
 
@@ -248,7 +255,7 @@ export function CheckoutDrawer({
   // Tham số mà quote server hiện tại tương ứng — dùng để biết quote còn khớp
   // với lựa chọn đang hiển thị hay không (thay vì xoá trắng số khi tính lại).
   const [quoteKey, setQuoteKey] = useState("");
-  const [promotions, setPromotions] = useState<PromotionSnapshot[]>([]);
+  const [promotions, setPromotions] = useState<PromotionOption[]>([]);
   const [promotionRuleId, setPromotionRuleId] = useState("");
   const [promotionsLoading, setPromotionsLoading] = useState(false);
   const [promotionsError, setPromotionsError] = useState("");
@@ -375,8 +382,12 @@ export function CheckoutDrawer({
     const allPlayerIds = allPlayers.map((p) => p.id);
     const loadRules = async () => {
       try {
+        const params = new URLSearchParams({
+          from: session.startTime,
+          to: frozenAt ?? new Date().toISOString(),
+        });
         const data = await apiJson<PricingRuleOption[]>(
-          "/api/pricing/applicable",
+          `/api/pricing/applicable?${params.toString()}`,
         );
         if (data.success && !cancelled) {
           const rules = data.data ?? [];
@@ -417,7 +428,7 @@ export function CheckoutDrawer({
     return () => {
       cancelled = true;
     };
-  }, [session, hasUnpricedGroups, pickerActive]);
+  }, [session, hasUnpricedGroups, pickerActive, frozenAt]);
 
   // ── Build request pricing params (dùng chung cho preview và checkout) ──
   // fresh (mode A): gửi groups; đã gán giá (mode B): full đúng 1 nhóm →
@@ -625,6 +636,7 @@ export function CheckoutDrawer({
       endTime: frozenAt,
       promotion,
       players,
+      candidateRules: applicablePricingRules,
       sessionPause: {
         pausedAt: session.pausedAt ?? null,
         totalPausedSeconds: session.totalPausedSeconds ?? 0,
@@ -681,8 +693,12 @@ export function CheckoutDrawer({
       setPromotionsLoading(true);
       setPromotionsError("");
       try {
-        const data = await apiJson<PromotionSnapshot[]>(
-          "/api/promotions/available",
+        const params = new URLSearchParams({
+          from: session.startTime,
+          to: frozenAt ?? new Date().toISOString(),
+        });
+        const data = await apiJson<PromotionOption[]>(
+          `/api/promotions/available?${params.toString()}`,
         );
         if (!data.success) {
           throw new Error(data.error || "Không tải được khuyến mại");
@@ -705,7 +721,7 @@ export function CheckoutDrawer({
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, frozenAt]);
 
   // ── Đồng hồ tick mỗi giây khi chưa chốt thời điểm thu (frozenAt null) ──
   // Giúp tính thời gian chơi/tạm dừng theo từng người mà không gọi Date.now()

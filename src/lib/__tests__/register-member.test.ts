@@ -7,6 +7,8 @@ const fakeStore = vi.hoisted(() => ({
   membershipPlan: { findUnique: vi.fn() },
   customer: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
   membership: { create: vi.fn(), findFirst: vi.fn() },
+  membershipHold: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+  appSetting: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
   invoice: { create: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
   invoiceItem: { create: vi.fn() },
   payment: { create: vi.fn() },

@@ -121,6 +121,7 @@ stateDiagram-v2
     OPEN --> OPEN: tham gia ca (ShiftParticipant)
     OPEN --> CLOSED: đóng ca (closeShift)
     CLOSED --> CLOSED: điều chỉnh lệch tiền (admin, PATCH)
+    CLOSED --> CLOSED: sửa/hủy hoá đơn → tính lại expectedCash/cashDifference (audit)
     CLOSED --> [*]
 ```
 
@@ -131,7 +132,7 @@ stateDiagram-v2
 | `đóng ca` | `OPEN` → `CLOSED` | `SHIFT_NOT_FOUND`; `SHIFT_ALREADY_CLOSED`; `FORBIDDEN` | `expectedCash = openingCash + Σ Payment(CASH)`; `closingCash`; `cashDifference`; participants `leftAt`; `ActivityLog(SHIFT_CLOSE)` | `use-cases/closeShift.ts` |
 | `điều chỉnh lệch tiền` | `CLOSED` → `CLOSED` | admin only, ca `CLOSED` | sửa `cashDifference`/`notes`; `ActivityLog(SHIFT_CASH_ADJUST)` | `PATCH /api/reports/shifts/[id]` |
 
-- **Ca đã đóng là ranh giới bất biến**: không sửa hoá đơn/thanh toán của ca đã đóng trực tiếp từ UI. Void hoá đơn thuộc ca đóng vẫn được phép nhưng ghi nhận là **điều chỉnh bản ghi** (`closedShiftCorrection = true` trong `INVOICE_VOID`) vào đúng ca gốc.
+- **Ca đã đóng vẫn đối soát theo chứng từ hiện tại**: sửa hoá đơn (`POST /api/invoices/[id]/edit`) hoặc void hoá đơn thuộc ca `CLOSED` được phép; hệ thống tính lại `expectedCash` từ các `Payment` của hoá đơn chưa `CANCELLED`, giữ nguyên `closingCash` thực đếm, cập nhật `cashDifference` và ghi `ActivityLog(SHIFT_RECONCILIATION_CORRECTION)` với before/after.
 - Ca `CLOSED` không thể nhận giao dịch thu tiền mới (mọi use-case thu tiền đều yêu cầu ca `OPEN` qua `SHIFT_REQUIRED`).
 
 ---
@@ -145,7 +146,7 @@ stateDiagram-v2
 | Checkout | `checkOut` | `DRAFT → PAID` | **+1** (OPERATIONAL) | `SALE` | `SESSION_CHECK_OUT` |
 | Đăng ký hội viên | `registerMember` | `MEM PAID` | +1 (MEMBERSHIP) | — | `MEMBERSHIP_REGISTER` |
 | Gia hạn hội viên | `renewMembership` | `MEM PAID` | +1 (MEMBERSHIP) | — | `MEMBERSHIP_RENEW` |
-| Huỷ hoá đơn | `voidInvoice` | `PAID → CANCELLED` | — | `VOID` | `INVOICE_VOID` |
+| Huỷ hoá đơn | `voidInvoice` | `PAID → CANCELLED` | — | `VOID` (hoặc hoàn theo quantity với dòng bán kèm không movement) | `INVOICE_VOID` (+ `SHIFT_RECONCILIATION_CORRECTION` nếu ca đã đóng) |
 | Mở / tham gia / đóng ca | `openOrJoinShift` / `closeShift` | — | — | — | `SHIFT_OPEN` / `SHIFT_JOIN` / `SHIFT_CLOSE` |
 
 ## Invariant được máy trạng thái bảo vệ

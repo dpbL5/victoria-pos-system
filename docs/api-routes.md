@@ -40,8 +40,11 @@
 | `/api/membership-plans` | GET, POST | Danh sách + tạo gói hội viên |
 | `/api/membership-plans/[id]` | PUT, DELETE | Cập nhật + xoá gói hội viên |
 | `/api/memberships` | GET | Lịch sử hội viên (có `customerId`, `current=true` cho membership đang hiệu lực) |
-| `/api/memberships/register` | POST | Đăng ký hội viên mới (customer + membership + invoice/payment trong transaction) |
-| `/api/memberships/renew` | POST | Gia hạn hội viên (nối kỳ hoặc kỳ mới từ ngày đóng phí) |
+| `/api/memberships/register` | POST | Đăng ký hội viên mới (customer + membership + invoice/payment trong transaction; tuỳ chọn thuê locker kèm kỳ hạn) |
+| `/api/memberships/renew` | POST | Gia hạn hội viên (nối kỳ hoặc kỳ mới từ ngày đóng phí; tuỳ chọn thuê locker kèm kỳ hạn) |
+| `/api/memberships/[id]/hold` | POST | Bảo lưu kỳ hạn hội viên 1–3 tháng: tạm dừng + cộng hạn + thu phí (1 lần/kỳ) |
+| `/api/memberships/[id]/hold/cancel` | POST | Huỷ bảo lưu sớm: hết tạm dừng, không hoàn phí, cộng hạn theo tháng tròn thực tế |
+| `/api/lockers` | GET | Tổng số tủ locker, số đang dùng, còn trống + danh sách hội viên đang gửi locker |
 | `/api/pricing` | GET, POST | Danh sách + tạo quy tắc giá (admin only, có overlap detection) |
 | `/api/pricing/[id]` | PUT, DELETE | Cập nhật + xoá quy tắc giá (admin only, có overlap detection) |
 | `/api/pricing/status` | GET | Đếm số quy tắc giá đang hiệu lực (`activeCount`) |
@@ -60,7 +63,7 @@
 | `/api/invoices/[id]/void` | POST | Huỷ hoá đơn đã thanh toán: đánh dấu CANCELLED + hoàn kho VOID + ghi INVOICE_VOID. **Không tạo refund payment** — payment gốc giữ nguyên, báo cáo lọc qua `invoice.status` |
 | `/api/tools` | GET, POST | Danh sách + tạo dụng cụ (POST admin only) |
 | `/api/tools/[id]` | PUT, DELETE | Cập nhật + xoá dụng cụ (admin only) |
-| `/api/settings` | GET, PUT | AppSetting key-value (vd `PARKING_FEE_UNIT_PRICE`); PUT admin only, ghi ActivityLog |
+| `/api/settings` | GET, PUT | AppSetting key-value (vd `PARKING_FEE_UNIT_PRICE`, `LOCKER_FEE_PER_MONTH`, `LOCKER_TOTAL_COUNT`, `MEMBERSHIP_HOLD_FEE_PER_MONTH`); PUT admin only, ghi ActivityLog |
 | `/api/activity-logs` | GET | Nhật ký hoạt động hệ thống |
 
 ## Luật

@@ -16,9 +16,19 @@ import type { Customer, Membership, SessionRow } from "./types";
 type CheckInMode = "WALK_IN" | "MEMBER";
 
 interface MemberSearchResult extends Customer {
-  membershipStatus?: "ACTIVE" | "EXPIRED" | "NONE";
+  membershipStatus?: "ACTIVE" | "HOLD" | "EXPIRED" | "NONE";
   currentMembership?: Membership | null;
   latestMembership?: Membership | null;
+}
+
+function activeHoldResumeAt(membership: Membership | null | undefined): string | null {
+  const hold = membership?.hold;
+  if (!hold || hold.cancelledAt) return null;
+  const now = Date.now();
+  if (new Date(hold.startedAt).getTime() > now || new Date(hold.resumeAt).getTime() <= now) {
+    return null;
+  }
+  return hold.resumeAt;
 }
 
 const MAX_PLAYERS = 50;
@@ -57,6 +67,7 @@ export function CheckInDialog({
   const [membershipActive, setMembershipActive] = useState(false);
   const [checkInStartTime, setCheckInStartTime] = useState("");
   const [defaultStartTime, setDefaultStartTime] = useState("");
+  const [holdResumeAt, setHoldResumeAt] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -69,6 +80,7 @@ export function CheckInDialog({
     setSelectedMember(null);
     setCurrentMembership(null);
     setMembershipActive(false);
+    setHoldResumeAt(null);
     // ── Khởi tạo giờ check-in mặc định = giờ hiện tại (HH:MM) ──
     const now = new Date();
     const nowHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
@@ -85,6 +97,11 @@ export function CheckInDialog({
       // Hiển thị ngày hết hạn xa nhất (đã cộng dồn khi gia hạn sớm)
       setCurrentMembership(customer.latestMembership ?? customer.currentMembership ?? null);
       setMembershipActive(customer.membershipStatus === "ACTIVE");
+      setHoldResumeAt(
+        customer.membershipStatus === "HOLD"
+          ? activeHoldResumeAt(customer.currentMembership)
+          : null,
+      );
       return;
     }
     try {
@@ -97,6 +114,8 @@ export function CheckInDialog({
       }
       setCurrentMembership((data.current as Membership) ?? null);
       setMembershipActive(!!data.current);
+      const heldMembership = (data.data ?? []).find((m) => activeHoldResumeAt(m) !== null);
+      setHoldResumeAt(activeHoldResumeAt(heldMembership));
     } catch {
       notifyError("Lỗi kết nối máy chủ");
     }
@@ -179,6 +198,14 @@ export function CheckInDialog({
         }
         // Khách vãng lai: không tạo Customer — tên được lưu ngay trên phiên
         ok = await createSession();
+      } else if (selectedMember && !membershipActive && holdResumeAt) {
+        // Hội viên đang bảo lưu → cần huỷ bảo lưu trước khi check-in
+        notifyError(
+          "Hội viên đang bảo lưu. Vui lòng huỷ bảo lưu trước khi check-in.",
+        );
+        onClose();
+        router.push(`/customers/${selectedMember.id}`);
+        return;
       } else if (selectedMember && !membershipActive) {
         // Hội viên hết hạn → chuyển sang tab Hội viên để gia hạn, không check-in tại đây
         notifyError(
@@ -206,7 +233,9 @@ export function CheckInDialog({
   };
 
   const memberNeedsRenewal =
-    mode === "MEMBER" && !!selectedMember && !membershipActive;
+    mode === "MEMBER" && !!selectedMember && !membershipActive && !holdResumeAt;
+  const memberOnHold =
+    mode === "MEMBER" && !!selectedMember && !membershipActive && !!holdResumeAt;
 
   return (
     <Modal
@@ -377,12 +406,16 @@ export function CheckInDialog({
                     variant={
                       customer.membershipStatus === "ACTIVE"
                       ? "success"
+                      : customer.membershipStatus === "HOLD"
+                      ? "warning"
                       : "warning"
   }
                     size="sm"
                   >
                   {customer.membershipStatus === "ACTIVE"
                   ? "Còn hạn"
+                  : customer.membershipStatus === "HOLD"
+                  ? "Bảo lưu"
                   : customer.membershipStatus === "EXPIRED"
                   ? "Hết hạn"
                   : "Chưa đóng"}
@@ -401,11 +434,13 @@ export function CheckInDialog({
                     <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
                       {membershipActive && currentMembership
                         ? `Còn hạn đến ${formatDay(currentMembership.expiresAt)}`
-                        : "Hết hạn — cần gia hạn trước khi chơi"}
+                        : holdResumeAt
+                          ? `Đang bảo lưu đến ${formatDay(holdResumeAt)}`
+                          : "Hết hạn — cần gia hạn trước khi chơi"}
                     </p>
                   </div>
                 <Badge variant={membershipActive ? "success" : "warning"}>
-                  {membershipActive ? "Còn hạn" : "Hết hạn"}
+                  {membershipActive ? "Còn hạn" : holdResumeAt ? "Bảo lưu" : "Hết hạn"}
                   </Badge>
                 </div>
               </div>
@@ -429,6 +464,27 @@ export function CheckInDialog({
                   }}
                 >
                   Đến tab Hội viên
+                </Button>
+              </div>
+            )}
+
+            {memberOnHold && (
+            <div className="space-y-3 rounded-xl border border-warning-border bg-warning-bg p-3 border-warning-border bg-warning-bg">
+                <p className="text-sm text-zinc-700 dark:text-zinc-200">
+                  Hội viên đang bảo lưu. Vào hồ sơ hội viên để huỷ bảo lưu
+                  trước khi check-in.
+                </p>
+                <Button
+                  variant="yellow"
+                  size="md"
+                  fullWidth
+                  icon={ShieldCheck}
+                  onClick={() => {
+                    onClose();
+                    router.push(`/customers/${selectedMember?.id ?? ""}`);
+                  }}
+                >
+                  Đến hồ sơ hội viên
                 </Button>
               </div>
             )}

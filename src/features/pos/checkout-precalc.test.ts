@@ -110,4 +110,50 @@ describe('precalcPlayTime — tính tiền giờ chơi tại client', () => {
       }),
     ).toBeNull()
   })
+
+  it('chia đoạn giá theo khung giờ giống core server + khuyến mại theo đoạn', () => {
+    const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
+    const hssvRule = {
+      id: 'hssv',
+      name: 'HSSV',
+      ratePerHour: 40_000,
+      tiers: [],
+      hourFrom: 15,
+      hourTo: 17,
+      daysOfWeek: ALL_DAYS,
+    }
+    const normalRule = {
+      id: 'normal',
+      name: 'Giờ thường',
+      ratePerHour: 60_000,
+      tiers: [],
+      hourFrom: 0,
+      hourTo: null,
+      daysOfWeek: ALL_DAYS,
+    }
+    const quote = precalcPlayTime({
+      startTime: '2026-10-19T15:30:00+07:00',
+      endTime: '2026-10-19T17:30:00+07:00',
+      promotion: {
+        ruleId: 'promo-50',
+        name: 'Giảm 50%',
+        discountType: 'PERCENT',
+        discountValue: 50,
+        hourFrom: 15,
+        hourTo: 16,
+        daysOfWeek: ALL_DAYS,
+      },
+      sessionPause: noSessionPause,
+      candidateRules: [hssvRule, normalRule],
+      players: [player({ rule: hssvRule })],
+    })
+
+    expect(quote?.subtotal).toBe(90_000)
+    expect(quote?.discountAmount).toBe(10_000)
+    expect(quote?.grandTotal).toBe(80_000)
+    expect(quote?.playerPricing?.[0].segments?.map((segment) => [segment.ruleName, segment.hours])).toEqual([
+      ['HSSV', 1.5],
+      ['Giờ thường', 0.5],
+    ])
+  })
 })

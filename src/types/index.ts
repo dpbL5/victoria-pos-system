@@ -85,6 +85,17 @@ export interface PlayTimeQuote {
     discountAmount: number
     total: number
     pricingRuleName?: string
+    /** Chi tiết từng đoạn giá theo khung giờ (nếu phiên chia nhiều đoạn) */
+    segments?: Array<{
+      ruleId: string
+      ruleName: string
+      startTime: string
+      endTime: string
+      hours: number
+      subtotal: number
+      discountAmount: number
+      total: number
+    }>
   }>
   /** Chuỗi số của phiếu thu — do checkout-quote tính, xem calculateReceipt */
   charges?: number

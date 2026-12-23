@@ -2,6 +2,13 @@
 
 > Ngày: 2026-07-09 | Trạng thái: Đang triển khai
 
+## Cập nhật — tính giá theo từng đoạn khung giờ
+
+- Một phiên chơi có thể kéo dài qua nhiều khung giờ: thời gian chơi được cắt đoạn theo `hourFrom/hourTo`, `daysOfWeek` và ngày hiệu lực của bảng giá.
+- Rule nhóm nhân viên chọn được ưu tiên trong khung giờ của nó; ngoài khung tự fallback sang rule đang hiệu lực khác (khung giờ hẹp hơn thắng khi chồng lấn, rồi `effectiveFrom desc`, `createdAt desc`).
+- `PricingTier` tính riêng trên từng đoạn; pause được dồn về cuối (thời gian chơi liên tục từ lúc bắt đầu). Không có rule phủ hết thời gian chơi → `NO_APPLICABLE_PRICING_RULE`.
+- Server quote và client precalc dùng chung `src/lib/sessions/pricing-segments.ts`.
+
 ## Quyết định thiết kế
 
 - **Loại bỏ `HOLIDAY`** khỏi `DayType` enum. Chỉ giữ `WEEKDAY` + `WEEKEND`. Ngày lễ được xử lý bằng cách tạo rule `WEEKEND` có `effectiveFrom→effectiveTo` bao phủ ngày lễ cụ thể.

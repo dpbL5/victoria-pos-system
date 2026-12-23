@@ -21,6 +21,8 @@ import type {
   Receipt,
   RuleRef,
 } from '../checkout-quote-core'
+import { toQuotePromotion } from '../checkout-quote-core'
+import type { SegmentPromotion } from '../pricing-segments'
 import { toCheckoutSelection } from '../session-validations'
 
 export interface CheckoutLineInput {
@@ -184,6 +186,7 @@ export interface CheckoutContext {
   parkingFeeUnitPrice: number
   parkingTotal: number
   playerPricing: NonNullable<PlayTimeQuote['playerPricing']>
+  promotionSchedule?: SegmentPromotion | null
 }
 
 export async function checkOut(
@@ -277,6 +280,7 @@ export async function checkOut(
     parkingFeeUnitPrice: persistence.parkingFeeUnitPrice,
     parkingTotal: persistence.parkingTotal,
     playerPricing: quote.playerPricing ?? [],
+    promotionSchedule: persistence.promotionSchedule,
   }
 
   const result = await runInTransaction((tx) =>
@@ -443,8 +447,11 @@ export async function runCheckOutTx(
     if (!activeNow) fail('MEMBERSHIP_EXPIRED_DURING_CHECKOUT')
   }
 
-  const promotion = promotionRuleId
-    ? await tx.promotions.findAvailableById(promotionRuleId, checkoutAt)
+  const promotionRow = promotionRuleId
+    ? await tx.promotions.findById(promotionRuleId)
+    : null
+  const promotion = promotionRow && promotionRow.isActive
+    ? toQuotePromotion(promotionRow)
     : null
   if (promotionRuleId && !promotion) fail('PROMOTION_UNAVAILABLE')
   if (promotionRuleId && pricing.promotion) {
@@ -454,6 +461,22 @@ export async function runCheckOutTx(
       Number(promotion?.discountValue) !== Number(pricing.promotion.discountValue)
     ) {
       fail('CHECKOUT_STALE')
+    }
+    const quoted = ctx.promotionSchedule
+    if (quoted) {
+      const toMs = (value: Date | string | null | undefined) => {
+        if (value == null) return null
+        const ms = value instanceof Date ? value.getTime() : Date.parse(value)
+        return Number.isFinite(ms) ? ms : null
+      }
+      const sameSchedule =
+        (promotion?.hourFrom ?? 0) === (quoted.hourFrom ?? 0)
+        && (promotion?.hourTo ?? null) === (quoted.hourTo ?? null)
+        && JSON.stringify(promotion?.daysOfWeek ?? []) === JSON.stringify(quoted.daysOfWeek ?? [])
+        && (promotion?.dayType ?? null) === (quoted.dayType ?? null)
+        && toMs(promotion?.effectiveFrom) === toMs(quoted.effectiveFrom)
+        && toMs(promotion?.effectiveTo) === toMs(quoted.effectiveTo)
+      if (!sameSchedule) fail('CHECKOUT_STALE')
     }
   }
 
@@ -549,6 +572,10 @@ export async function runCheckOutTx(
 
   // PLAY_TIME item: quantity là tổng played hours của các player được thu
   const playQuantity = +(finalPricing.totalHours).toFixed(2)
+  const customerPlay = {
+    hours: playQuantity,
+    spent: ctx.receipt.total,
+  }
   await tx.billing.createInvoiceItem({
     invoiceId: invoice.id,
     type: 'PLAY_TIME',
@@ -579,6 +606,7 @@ export async function runCheckOutTx(
       perPersonHours: playersToBill.length > 0
         ? finalPricing.totalHours / checkoutCount
         : finalPricing.totalHours,
+      customerPlay,
       pricingGroupId: targetGroupId ?? null,
       groupLabel: groupLabel || null,
       pausedSeconds: playPausedSeconds,
@@ -910,8 +938,8 @@ export async function runCheckOutTx(
   // khách vãng lai không có Customer nên không tích luỹ tổng chi tiêu.
   if (customerId) {
     await tx.customer.recordPlay(customerId, {
-      hours: +(finalPricing.totalHours * checkoutCount).toFixed(2),
-      spent: invoiceGrandTotal + depositApplied,
+      hours: customerPlay.hours,
+      spent: customerPlay.spent,
     })
   }
 
@@ -1011,7 +1039,13 @@ export function mapCheckoutError(error: DomainError): HttpErrorInfo {
     case 'PROMOTION_UNAVAILABLE':
       return { code: 'PROMOTION_UNAVAILABLE', message: 'Khuyến mại không còn hiệu lực. Vui lòng chọn lại trước khi thu tiền.', status: 409 }
     case 'PROMOTION_NOT_APPLICABLE':
-      return { code: 'PROMOTION_NOT_APPLICABLE', message: 'Khuyến mại chỉ áp dụng cho tiền giờ chơi khách vãng lai.', status: 400 }
+      return { code: 'PROMOTION_NOT_APPLICABLE', message: 'Khuyến mại không áp dụng cho thời gian chơi của phiên này.', status: 400 }
+    case 'NO_APPLICABLE_PRICING_RULE':
+      return {
+        code: 'NO_APPLICABLE_PRICING_RULE',
+        message: 'Không có bảng giá áp dụng cho một phần thời gian chơi. Vui lòng kiểm tra khung giờ bảng giá.',
+        status: 400,
+      }
     case 'GROUP_PLAYER_COUNT_MISMATCH':
       return { code: 'GROUP_PLAYER_COUNT_MISMATCH', message: 'Tổng số người trong các nhóm không khớp số người chơi của phiên', status: 400 }
     case 'PRICING_RULE_NOT_EFFECTIVE':

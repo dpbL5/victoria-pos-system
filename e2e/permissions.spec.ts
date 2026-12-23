@@ -162,6 +162,7 @@ const CASHIER_PERMISSIONS = [
   'sessions.retail',
   'sessions.staffDrink',
   'shifts.open',
+  'shifts.join',
   'shifts.close',
   'bookings.view',
   'bookings.create',

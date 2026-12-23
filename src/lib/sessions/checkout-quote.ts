@@ -15,6 +15,10 @@ import { diffSellItems, type SellItemLine, type SellItemStockDelta } from './sel
 import type { ProductRecord, ProductRepository, SessionRepository } from './ports'
 import { playerPauseWithSessionFallback } from './session-pause'
 import {
+  promotionCoversAnyInRange,
+  type SegmentPromotion,
+} from './pricing-segments'
+import {
   aggregatePlayerPricing,
   asSnapshot,
   calculateReceipt,
@@ -25,6 +29,7 @@ import {
   planSelection,
   resolveBasePricing,
   ruleLookup,
+  toQuotePromotion,
   type AggregatedPricing,
   type CheckoutQuoteOptions,
   type CheckoutSelection,
@@ -39,8 +44,11 @@ import type { CheckoutLine } from './use-cases/checkout-types'
 
 export interface CheckoutQuoteDeps {
   session: Pick<SessionRepository, 'findSellItems'>
-  pricing: Pick<PricingRepository, 'findManyByIdsWithTiers' | 'findApplicableRule'>
-  promotions: Pick<PromotionRepository, 'findAvailableById'>
+  pricing: Pick<
+    PricingRepository,
+    'findManyByIdsWithTiers' | 'findApplicableRule' | 'findManyWithTiers'
+  >
+  promotions: Pick<PromotionRepository, 'findById'>
   membership: Pick<MembershipRepository, 'findActive'>
   settings: Pick<SettingsRepository, 'getNumeric'>
   product: Pick<ProductRepository, 'findManyByIds'>
@@ -78,6 +86,8 @@ export interface CheckoutQuotePersistence {
   playerPauses: Array<{ id: string; name: string; pausedSeconds: number }>
   playPausedSeconds: number
   groupLabel: string
+  /** Khuyến mại đã chọn kèm khung giờ/ngày hiệu lực — dùng revalidate + audit */
+  promotionSchedule: SegmentPromotion | null
 }
 
 export interface CheckoutQuoteResult {
@@ -184,16 +194,32 @@ export async function quoteCheckout(
   const autoRule = requirements.needsAutoRule
     ? await deps.pricing.findApplicableRule(getVnHour(quoteAt), getDayType(quoteAt), quoteAt)
     : null
-  const rules = ruleLookup(explicitRules, autoRule)
+  const candidateRules = !isMemberSession
+    ? (await deps.pricing.findManyWithTiers?.() ?? [])
+    : []
+  const loadedRules = [...candidateRules]
+  for (const rule of explicitRules) {
+    if (!loadedRules.some((existing) => existing.id === rule.id)) loadedRules.push(rule)
+  }
+  const rules = ruleLookup(loadedRules, autoRule)
 
   const planResult = planSelection(session, selection, rules, options, quoteAt, pauseRef)
   if (!planResult.ok) return planResult
   const plan = planResult.value
 
-  const promotion = options.promotionRuleId
-    ? await deps.promotions.findAvailableById(options.promotionRuleId, quoteAt)
+  const promotionRow = options.promotionRuleId
+    ? await deps.promotions.findById(options.promotionRuleId)
+    : null
+  const promotion = promotionRow && promotionRow.isActive
+    ? toQuotePromotion(promotionRow)
     : null
   if (options.promotionRuleId && !promotion) return err('PROMOTION_UNAVAILABLE')
+  if (
+    promotion
+    && !promotionCoversAnyInRange(promotion, session.startTime, options.endTime)
+  ) {
+    return err('PROMOTION_NOT_APPLICABLE')
+  }
   if (isMemberSession && promotion) return err('PROMOTION_NOT_APPLICABLE')
 
   // Hội viên: session.membership có thể chưa load/đã cũ → hỏi findActive tại endTime.
@@ -223,8 +249,10 @@ export async function quoteCheckout(
     options,
     promotion,
     baseResult.value,
-    pauseRef
+    pauseRef,
+    rules.candidates
   )
+  if (pricing.pricingError) return err(pricing.pricingError.code, pricing.pricingError.detail)
 
   // ── Dòng hàng: danh sách cuối (checkout) hoặc dòng bán kèm đã persist (preview) ──
   const sellItems = await deps.session.findSellItems(session.id)
@@ -308,7 +336,14 @@ export async function quoteCheckout(
     discountAmount: pricing.promotionDiscount,
     grandTotal: pricing.grandTotal,
     isMemberSession: pricing.isMemberSession,
-    promotion: pricing.promotion,
+    promotion: pricing.promotion
+      ? {
+          ruleId: pricing.promotion.ruleId,
+          name: pricing.promotion.name,
+          discountType: pricing.promotion.discountType,
+          discountValue: pricing.promotion.discountValue,
+        }
+      : null,
     pendingSellTotal: sellSubtotal,
     pendingSellItems,
     playerCount: session.playerCount,
@@ -388,6 +423,7 @@ export async function quoteCheckout(
       playerPauses,
       playPausedSeconds,
       groupLabel,
+      promotionSchedule: promotion,
     },
   })
 }

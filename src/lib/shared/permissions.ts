@@ -73,6 +73,16 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
       { key: 'memberships.renew', label: 'Gia hạn hội viên', description: 'Gia hạn gói hội viên đang dùng hoặc đã hết hạn.' },
       { key: 'memberships.backdate', label: 'Ghi nhận thanh toán hội viên lùi ngày', description: 'Ghi nhận thanh toán hội viên với ngày thu trong quá khứ.' },
       { key: 'memberships.plans.manage', label: 'Quản lý gói hội viên', description: 'Tạo, sửa và ngừng dùng các gói hội viên.' },
+      { key: 'memberships.hold', label: 'Bảo lưu hội viên', description: 'Bảo lưu kỳ hạn hội viên 1–3 tháng và thu phí bảo lưu.' },
+      { key: 'memberships.hold.cancel', label: 'Huỷ bảo lưu sớm', description: 'Huỷ bảo lưu khi hội viên quay lại chơi sớm hơn dự kiến.' },
+    ],
+  },
+  {
+    key: 'lockers',
+    label: 'Quản lý Locker',
+    module: { route: '/lockers', label: 'Locker' },
+    permissions: [
+      { key: 'lockers.view', label: 'Xem quản lý Locker', description: 'Xem tổng số tủ, số tủ đang dùng và danh sách hội viên gửi locker.' },
     ],
   },
   {
@@ -144,7 +154,8 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
     module: { route: '/shifts', label: 'Ca làm' },
     permissions: [
       { key: 'shifts.view', label: 'Xem ca làm', description: 'Xem danh sách ca, tiền đầu ca và đối soát cuối ca.' },
-      { key: 'shifts.open', label: 'Mở ca', description: 'Mở ca làm mới hoặc tham gia ca đang mở.' },
+      { key: 'shifts.open', label: 'Mở ca', description: 'Mở ca làm mới khi chưa có ca nào đang mở.' },
+      { key: 'shifts.join', label: 'Tham gia ca', description: 'Tham gia ca làm đang mở của nhân viên khác.' },
       { key: 'shifts.close', label: 'Đóng ca', description: 'Đóng ca, nhập tiền cuối ca và chốt chênh lệch.' },
     ],
   },
@@ -313,8 +324,11 @@ export function hasAccess(
 export function firstAccessibleModuleRoute(
   perms: readonly string[] | null | undefined,
   roleKey?: string | null,
+  excludeGroupKey?: string,
 ): string | undefined {
-  const group = PERMISSION_GROUPS.find((g) => g.module && moduleAccessible(perms, g.key, roleKey))
+  const group = PERMISSION_GROUPS.find(
+    (g) => g.key !== excludeGroupKey && g.module && moduleAccessible(perms, g.key, roleKey),
+  )
   return group?.module?.route
 }
 

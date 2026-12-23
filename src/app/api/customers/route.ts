@@ -59,6 +59,12 @@ export async function GET(request: NextRequest) {
       const currentMembership = activeMemberships.find((membership) =>
         membership.startsAt <= now && membership.expiresAt > now
       ) ?? null
+      const currentHold = currentMembership?.hold
+        && !currentMembership.hold.cancelledAt
+        && currentMembership.hold.startedAt <= now
+        && currentMembership.hold.resumeAt > now
+        ? currentMembership.hold
+        : null
       // Kỳ xa nhất = ngày hết hạn thực tế sau khi cộng dồn các lần gia hạn sớm
       const latestMembership = activeMemberships.reduce<(typeof activeMemberships)[number] | null>(
         (furthest, membership) =>
@@ -70,11 +76,13 @@ export async function GET(request: NextRequest) {
         ...customer,
         currentMembership,
         latestMembership,
-        membershipStatus: currentMembership
-          ? 'ACTIVE'
-          : latestMembership
-            ? 'EXPIRED'
-            : 'NONE',
+        membershipStatus: currentHold
+          ? 'HOLD'
+          : currentMembership
+            ? 'ACTIVE'
+            : latestMembership
+              ? 'EXPIRED'
+              : 'NONE',
       }
     })
 

@@ -9,8 +9,11 @@ import {
   Calendar,
   ChevronRight,
   History,
+  Lock,
+  Pause,
   Pencil,
   Phone,
+  Play,
   ReceiptText,
   RefreshCw,
   Save,
@@ -34,9 +37,10 @@ import { shortInvoiceNo } from '@/lib/shared/utils'
 import { money, formatDay } from '@/features/pos/format'
 import { shiftTimeRange } from '@/features/shifts/shift-ledger'
 import { RenewMemberDialog, type RenewMemberInput, type MemberStatus } from './renew-member-dialog'
+import { HoldMembershipDialog } from './hold-membership-dialog'
 import { PlayCalendar } from './play-calendar'
 import type { PlayDay } from './play-calendar-data'
-import type { Membership, MembershipPlan, Shift, UserSession } from '@/features/pos/types'
+import type { Membership, MembershipHold, MembershipPlan, Shift, UserSession } from '@/features/pos/types'
 
 interface Props {
   id: string
@@ -133,6 +137,10 @@ export function CustomerDetailScreen({ id, today }: Props) {
   const [shift, setShift] = useState<Shift | null>(null)
   const [renewOpen, setRenewOpen] = useState(false)
   const [renewSubmitting, setRenewSubmitting] = useState(false)
+  const [holdOpen, setHoldOpen] = useState(false)
+  const [holdSubmitting, setHoldSubmitting] = useState(false)
+  const [cancelHoldOpen, setCancelHoldOpen] = useState(false)
+  const [cancellingHold, setCancellingHold] = useState(false)
 
   const loadData = useCallback(async (opts?: { silent?: boolean }) => {
     if (opts?.silent) setRefreshing(true)
@@ -188,6 +196,8 @@ export function CustomerDetailScreen({ id, today }: Props) {
   }, [loadData])
 
   const isAdmin = hasAccess(user?.role?.permissions, user?.role?.key, 'customers.edit', 'memberships.register', 'memberships.renew', 'invoices.edit', 'invoices.void')
+  const canHold = hasAccess(user?.role?.permissions, user?.role?.key, 'memberships.hold')
+  const canCancelHold = hasAccess(user?.role?.permissions, user?.role?.key, 'memberships.hold.cancel')
 
   const startEdit = useCallback(() => {
     if (!customer) return
@@ -263,6 +273,12 @@ export function CustomerDetailScreen({ id, today }: Props) {
     const now = new Date()
     const activeMemberships = memberships.filter((m) => m.status === 'ACTIVE')
     const current = activeMemberships.find((m) => new Date(m.startsAt) <= now && new Date(m.expiresAt) > now) ?? null
+    const currentHold = current?.hold
+      && !current.hold.cancelledAt
+      && new Date(current.hold.startedAt) <= now
+      && new Date(current.hold.resumeAt) > now
+      ? current.hold
+      : null
     // Kỳ xa nhất = ngày hết hạn thực tế sau khi cộng dồn các lần gia hạn sớm
     const latest = activeMemberships.reduce<Membership | null>(
       (furthest, m) =>
@@ -271,12 +287,14 @@ export function CustomerDetailScreen({ id, today }: Props) {
           : furthest,
       null
     )
-    const status: MemberStatus = current
-      ? 'ACTIVE'
-      : latest
-        ? 'EXPIRED'
-        : 'NONE'
-    return { current, latest, status }
+    const status: MemberStatus = currentHold
+      ? 'HOLD'
+      : current
+        ? 'ACTIVE'
+        : latest
+          ? 'EXPIRED'
+          : 'NONE'
+    return { current, latest, status, currentHold }
   }, [customer, memberships])
 
   const renewInput: RenewMemberInput | null = customer && membershipInfo
@@ -287,7 +305,10 @@ export function CustomerDetailScreen({ id, today }: Props) {
         // Gia hạn sớm nối tiếp sau kỳ xa nhất, không phải kỳ đang chạy
         currentMembership:
           membershipInfo.status === 'ACTIVE' && membershipInfo.latest
-            ? { expiresAt: membershipInfo.latest.expiresAt }
+            ? {
+                expiresAt: membershipInfo.latest.expiresAt,
+                hasLocker: !!(membershipInfo.current?.hasLocker || membershipInfo.latest.hasLocker),
+              }
             : null,
       }
     : null
@@ -306,6 +327,32 @@ export function CustomerDetailScreen({ id, today }: Props) {
     notifySuccess('Đã gia hạn hội viên')
     setRenewOpen(false)
     await loadData({ silent: true })
+  }
+
+  const handleHoldDone = async () => {
+    notifySuccess('Đã bảo lưu hội viên')
+    setHoldOpen(false)
+    await loadData({ silent: true })
+  }
+
+  const handleCancelHold = async () => {
+    const membershipId = membershipInfo?.current?.id
+    if (!membershipId) return
+    setCancellingHold(true)
+    try {
+      const data = await apiJson(`/api/memberships/${membershipId}/hold/cancel`, jsonRequest({}))
+      if (!data.success) {
+        notifyError(data.error || 'Không huỷ được bảo lưu')
+        return
+      }
+      notifySuccess('Đã huỷ bảo lưu hội viên')
+      setCancelHoldOpen(false)
+      await loadData({ silent: true })
+    } catch {
+      notifyError('Lỗi kết nối máy chủ')
+    } finally {
+      setCancellingHold(false)
+    }
   }
 
   if (loading) {
@@ -367,9 +414,14 @@ export function CustomerDetailScreen({ id, today }: Props) {
                 status={membershipInfo.status}
                 current={membershipInfo.current}
                 latest={membershipInfo.latest}
+                hold={membershipInfo.currentHold}
                 daysToExpiry={daysToExpiry}
                 shiftReady={!!shift}
+                canHold={canHold && membershipInfo.status === 'ACTIVE' && !membershipInfo.current?.hold}
+                canCancelHold={canCancelHold}
                 onRenew={() => setRenewOpen(true)}
+                onHold={() => setHoldOpen(true)}
+                onCancelHold={() => setCancelHoldOpen(true)}
               />
             ) : null}
             membershipHistory={isMember && membershipInfo ? (
@@ -415,6 +467,32 @@ export function CustomerDetailScreen({ id, today }: Props) {
             onDone={handleRenewed}
           />
         )}
+
+        {membershipInfo?.current && (
+          <HoldMembershipDialog
+            target={holdOpen
+              ? {
+                  membershipId: membershipInfo.current.id,
+                  customerName: customer.fullName,
+                  expiresAt: membershipInfo.current.expiresAt,
+                }
+              : null}
+            submitting={holdSubmitting}
+            setSubmitting={setHoldSubmitting}
+            onClose={() => setHoldOpen(false)}
+            onDone={handleHoldDone}
+          />
+        )}
+
+        <ConfirmDialog
+          open={cancelHoldOpen}
+          onClose={() => setCancelHoldOpen(false)}
+          title="Huỷ bảo lưu"
+          description={`Huỷ bảo lưu cho "${customer.fullName}". Phí bảo lưu không hoàn lại; ngày hết hạn chỉ cộng số tháng thực tế đã bảo lưu (tính tháng tròn).`}
+          confirmLabel="Huỷ bảo lưu"
+          submitting={cancellingHold}
+          onConfirm={handleCancelHold}
+        />
       </div>
     </div>
   )
@@ -632,28 +710,47 @@ function MembershipStatusBlock({
   status,
   current,
   latest,
+  hold,
   daysToExpiry,
   shiftReady,
+  canHold,
+  canCancelHold,
   onRenew,
+  onHold,
+  onCancelHold,
 }: {
   status: MemberStatus
   current: Membership | null
   latest: Membership | null
+  hold?: MembershipHold | null
   daysToExpiry: number | null
   shiftReady: boolean
+  canHold?: boolean
+  canCancelHold?: boolean
   onRenew: () => void
+  onHold?: () => void
+  onCancelHold?: () => void
 }) {
   const isActive = status === 'ACTIVE'
+  const isHold = status === 'HOLD'
   const isExpired = status === 'EXPIRED'
 
   // Tông màu theo trạng thái — bề mặt giữ trung tính, điểm nhấn là viền + status dot
   const accent = isActive
   ? 'before:bg-success'
+    : isHold
+    ? 'before:bg-info'
     : isExpired
     ? 'before:bg-warning'
       : 'before:bg-text-tertiary'
 
-  const statusLabel = isActive ? 'Còn hạn' : isExpired ? 'Hết hạn' : 'Chưa có kỳ'
+  const statusLabel = isHold
+    ? 'Đang bảo lưu'
+    : isActive
+      ? 'Còn hạn'
+      : isExpired
+        ? 'Hết hạn'
+        : 'Chưa có kỳ'
 
   const ctaLabel = isActive ? 'Đóng tiếp kỳ mới' : isExpired ? 'Gia hạn để chơi' : 'Đăng ký kỳ đầu'
   const ctaDisabled = !shiftReady
@@ -672,17 +769,23 @@ function MembershipStatusBlock({
       </div>
 
       <p className="mt-3 text-2xl font-bold tracking-tight text-text-primary">
-        {isActive && daysToExpiry !== null
-          ? `Còn ${daysToExpiry} ngày`
-          : statusLabel}
-        </p>
+        {isHold && hold
+          ? `Bảo lưu đến ${formatDay(hold.resumeAt)}`
+          : isActive && daysToExpiry !== null
+            ? `Còn ${daysToExpiry} ngày`
+            : statusLabel}
+      </p>
 
       {displayMembership ? (
         <p className="mt-1 text-sm text-text-tertiary">
-          {isActive ? 'Hết hạn' : 'Đã hết hạn'} vào{' '}
-          <span className="font-medium text-text-primary">
-            {formatDay(displayMembership.expiresAt)}
-          </span>
+          {isHold
+            ? `Tạm dừng quyền hội viên · hết hạn ${formatDay(displayMembership.expiresAt)}`
+            : `${isActive ? 'Hết hạn' : 'Đã hết hạn'} vào `}
+          {!isHold && (
+            <span className="font-medium text-text-primary">
+              {formatDay(displayMembership.expiresAt)}
+            </span>
+          )}
           {displayMembership.plan ? ` · ${displayMembership.plan.name}` : ''}
         </p>
       ) : (
@@ -691,23 +794,61 @@ function MembershipStatusBlock({
         </p>
       )}
 
-      <div className="mt-5">
-        <Button
-          variant="yellow"
-          size="lg"
-          fullWidth
-          icon={RefreshCw}
-          disabled={ctaDisabled}
-          onClick={onRenew}
-        >
-          {ctaLabel}
-        </Button>
-        {ctaHint ? (
-          <p className="mt-2 text-center text-xs text-text-tertiary">
-            {ctaHint}
-          </p>
-        ) : null}
-        </div>
+      <div className="mt-5 space-y-2">
+        {isHold ? (
+          <>
+            {canCancelHold && (
+              <Button
+                variant="contrast"
+                size="lg"
+                fullWidth
+                icon={Play}
+                onClick={onCancelHold}
+              >
+                Huỷ bảo lưu (khách quay lại)
+              </Button>
+            )}
+            <p className="text-center text-xs text-text-tertiary">
+              Huỷ sớm không hoàn phí; hạn chỉ cộng số tháng thực tế đã bảo lưu.
+            </p>
+          </>
+        ) : (
+          <>
+            <Button
+              variant="yellow"
+              size="lg"
+              fullWidth
+              icon={RefreshCw}
+              disabled={ctaDisabled}
+              onClick={onRenew}
+            >
+              {ctaLabel}
+            </Button>
+            {ctaHint ? (
+              <p className="text-center text-xs text-text-tertiary">
+                {ctaHint}
+              </p>
+            ) : null}
+            {isActive && canHold && (
+              <Button
+                variant="white"
+                size="md"
+                fullWidth
+                icon={Pause}
+                disabled={!shiftReady || !current}
+                onClick={onHold}
+              >
+                Bảo lưu hội viên
+              </Button>
+            )}
+            {isActive && current?.hold && (
+              <p className="text-center text-xs text-text-tertiary">
+                Kỳ hạn này đã dùng bảo lưu 1 lần.
+              </p>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -734,13 +875,27 @@ function MembershipHistorySection({ memberships }: { memberships: Membership[] }
           {memberships.map((membership) => {
             const cancelled = membership.status === 'CANCELLED'
             // eslint-disable-next-line react-hooks/purity
-            const expired = new Date(membership.expiresAt).getTime() <= Date.now()
-            const statusLabel = cancelled ? 'Đã huỷ' : expired ? 'Hết hạn' : 'Còn hạn'
+            const now = Date.now()
+            const expired = new Date(membership.expiresAt).getTime() <= now
+            const hold = membership.hold ?? null
+            const holdActive = !!hold
+              && !hold.cancelledAt
+              && new Date(hold.startedAt).getTime() <= now
+              && new Date(hold.resumeAt).getTime() > now
+            const statusLabel = cancelled
+              ? 'Đã huỷ'
+              : holdActive
+                ? 'Đang bảo lưu'
+                : expired
+                  ? 'Hết hạn'
+                  : 'Còn hạn'
             const statusTone = cancelled
               ? 'text-danger'
-              : expired
-                ? 'text-warning'
-                : 'text-success'
+              : holdActive
+                ? 'text-info'
+                : expired
+                  ? 'text-warning'
+                  : 'text-success'
 
             return (
               <li key={membership.id} className="px-4 py-3">
@@ -756,10 +911,25 @@ function MembershipHistorySection({ memberships }: { memberships: Membership[] }
                   <span className="min-w-0 text-text-tertiary">
                     {formatDay(membership.startsAt)} – {formatDay(membership.expiresAt)}
                   </span>
-                  <span className={`shrink-0 font-medium ${statusTone}`}>
+                  <span className={`flex shrink-0 items-center gap-1.5 font-medium ${statusTone}`}>
+                    {membership.hasLocker ? (
+                      <span className="inline-flex items-center gap-0.5 text-text-tertiary" title="Có thuê locker">
+                        <Lock size={12} />
+                        Locker
+                      </span>
+                    ) : null}
                     {statusLabel}
                   </span>
                 </div>
+                {hold ? (
+                  <p className="mt-1 text-xs text-text-tertiary">
+                    Bảo lưu {hold.months} tháng · {holdActive
+                      ? `đến ${formatDay(hold.resumeAt)}`
+                      : hold.cancelledAt
+                        ? `đã huỷ sớm ${formatDay(hold.cancelledAt)}`
+                        : `kết thúc ${formatDay(hold.resumeAt)}`}
+                  </p>
+                ) : null}
               </li>
             )
           })}

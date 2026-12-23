@@ -16,8 +16,9 @@ const fakeRepositories = vi.hoisted(() => ({
   pricing: {
     findManyByIdsWithTiers: vi.fn(),
     findApplicableRule: vi.fn(),
+    findManyWithTiers: vi.fn(),
   },
-  promotions: { findAvailableById: vi.fn() },
+  promotions: { findById: vi.fn() },
   product: { findManyByIds: vi.fn() },
   settings: { getNumeric: vi.fn() },
 }))
@@ -258,11 +259,32 @@ function previewUrl(query: Record<string, string> = {}) {
 async function callPreview(scenario: Scenario) {
   fakeRepositories.session.findByIdWithPlayers.mockResolvedValue(scenario.session)
   fakeRepositories.session.findSellItems.mockResolvedValue(scenario.sellItems ?? [])
-  fakeRepositories.promotions.findAvailableById.mockResolvedValue(scenario.promotion ?? null)
+  const promotion = scenario.promotion as {
+    ruleId: string
+    name: string
+    discountType: string
+    discountValue: number
+  } | null | undefined
+  fakeRepositories.promotions.findById.mockResolvedValue(promotion
+    ? {
+        id: promotion.ruleId,
+        name: promotion.name,
+        discountType: promotion.discountType,
+        discountValue: promotion.discountValue,
+        hourFrom: 0,
+        hourTo: null,
+        daysOfWeek: [],
+        dayType: 'WEEKDAY',
+        effectiveFrom: new Date('2026-01-01T00:00:00+07:00'),
+        effectiveTo: null,
+        isActive: true,
+      } as never
+    : null)
   fakeRepositories.pricing.findManyByIdsWithTiers.mockImplementation(
     async (ids: string[]) => [RULE_100, RULE_80].filter((rule) => ids.includes(rule.id))
   )
   fakeRepositories.pricing.findApplicableRule.mockResolvedValue(RULE_100)
+  fakeRepositories.pricing.findManyWithTiers.mockResolvedValue([RULE_100, RULE_80])
   fakeRepositories.product.findManyByIds.mockResolvedValue(PRODUCTS)
   fakeRepositories.settings.getNumeric.mockResolvedValue(5_000)
 

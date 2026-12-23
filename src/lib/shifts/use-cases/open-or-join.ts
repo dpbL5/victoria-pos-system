@@ -1,7 +1,7 @@
 // ── Use-case: openOrJoinShift — mở ca mới hoặc tham gia ca đang mở ─────
 import { err, ok } from '@/lib/shared/result'
 import type { DomainError, Result } from '@/lib/shared/result'
-import { runInTransaction } from '@/lib/infrastructure/db-helpers'
+import { fail, runInTransaction } from '@/lib/infrastructure/db-helpers'
 import type { HttpErrorInfo } from '@/lib/infrastructure/api-helpers'
 import { Prisma } from '@/generated/prisma/client'
 import type { ToolCountEntry } from '../validations'
@@ -11,6 +11,10 @@ export interface OpenOrJoinShiftInput {
   openingCash: number
   notes?: string
   toolCounts?: ToolCountEntry[]
+  /** Có quyền tạo ca mới khi chưa có ca nào đang mở */
+  canOpen: boolean
+  /** Có quyền tham gia ca đang mở của người khác */
+  canJoin: boolean
 }
 
 export interface OpenOrJoinShiftResult {
@@ -50,7 +54,7 @@ export interface OpenOrJoinShiftResult {
 export async function openOrJoinShift(
   input: OpenOrJoinShiftInput
 ): Promise<Result<OpenOrJoinShiftResult>> {
-  const { staffId, openingCash, notes, toolCounts } = input
+  const { staffId, openingCash, notes, toolCounts, canOpen, canJoin } = input
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -62,6 +66,7 @@ export async function openOrJoinShift(
 
         const openShift = await tx.shift.findOpenOperational()
         if (openShift) {
+          if (!canJoin) fail('SHIFT_JOIN_FORBIDDEN')
           await tx.shift.upsertParticipant(openShift.id, staffId)
 
           await tx.audit.append({
@@ -75,6 +80,8 @@ export async function openOrJoinShift(
           const joinedShift = await tx.shift.findByIdOrThrow(openShift.id)
           return { shift: joinedShift, created: false, joined: true }
         }
+
+        if (!canOpen) fail('SHIFT_OPEN_FORBIDDEN')
 
         const newShift = await tx.shift.createWithLead({ staffId, openingCash, notes, toolCounts })
 
@@ -124,5 +131,12 @@ export async function openOrJoinShift(
 }
 
 export function mapOpenOrJoinShiftError(error: DomainError): HttpErrorInfo {
-  return { code: error.code, message: 'Không mở được ca. Vui lòng thử lại.', status: 500 }
+  switch (error.code) {
+    case 'SHIFT_JOIN_FORBIDDEN':
+      return { code: 'FORBIDDEN', message: 'Bạn không có quyền tham gia ca đang mở', status: 403 }
+    case 'SHIFT_OPEN_FORBIDDEN':
+      return { code: 'FORBIDDEN', message: 'Bạn không có quyền mở ca', status: 403 }
+    default:
+      return { code: error.code, message: 'Không mở được ca. Vui lòng thử lại.', status: 500 }
+  }
 }

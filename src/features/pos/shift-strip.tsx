@@ -29,6 +29,7 @@ export function ShiftStrip({
   onViewTransactions,
   onCountTools,
   hasCounted,
+  canOpen = true,
   canJoin,
   onJoin,
   submitting,
@@ -43,6 +44,8 @@ export function ShiftStrip({
   /** Chỉ truyền khi role có quyền tools.count */
   onCountTools?: () => void
   hasCounted: boolean
+  /** Role có quyền shifts.open — thiếu quyền thì không render nút Mở ca */
+  canOpen?: boolean
   canJoin: boolean
   onJoin: () => void
   submitting: boolean
@@ -58,9 +61,11 @@ export function ShiftStrip({
             {readOnly ? 'Chưa mở ca — chỉ xem, chưa thao tác được' : 'Chưa mở ca — không thu tiền được'}
           </span>
         </p>
-        <Button variant="contrast" size="sm" disabled={submitting} onClick={onOpen}>
-          Mở ca
-        </Button>
+        {canOpen && (
+          <Button variant="contrast" size="sm" disabled={submitting} onClick={onOpen}>
+            Mở ca
+          </Button>
+        )}
       </section>
     )
   }

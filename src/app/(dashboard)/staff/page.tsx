@@ -87,6 +87,7 @@ const actionLabels: Record<string, string> = {
   SHIFT_OPEN: 'mở ca',
   SHIFT_JOIN: 'vào ca',
   SHIFT_CLOSE: 'đóng ca',
+  SHIFT_RECONCILIATION_CORRECTION: 'tính lại đối soát ca',
   PRODUCT_CREATE: 'thêm hàng',
   STOCK_MOVEMENT: 'điều chỉnh kho',
   PRICING_RULE_CREATE: 'tạo bảng giá',

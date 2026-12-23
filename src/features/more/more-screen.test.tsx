@@ -25,6 +25,7 @@ const ROLE_PRESETS = vi.hoisted(() => ({
 }))
 const session = vi.hoisted(() => ({ roleKey: 'ADMIN' }))
 const fetchedUrls = vi.hoisted(() => [] as (string | null)[])
+const settingValues = vi.hoisted(() => ({} as Record<string, string>))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: () => {} }) }))
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }))
@@ -33,11 +34,23 @@ vi.mock('@/hooks/use-api', () => ({
   useApi: (url: string | null) => {
     fetchedUrls.push(url)
     if (!url) return {}
-    return url.startsWith('/api/auth/me')
-      ? { data: { success: true, data: { fullName: 'Tài khoản', username: 'user', role: ROLE_PRESETS[session.roleKey as keyof typeof ROLE_PRESETS] } } }
-      : url.startsWith('/api/shifts')
-        ? { data: { success: true, data: null } }
-        : { data: { success: true, data: { key: 'PARKING_FEE_UNIT_PRICE', value: '0', label: null } } }
+    if (url.startsWith('/api/auth/me')) {
+      return { data: { success: true, data: { fullName: 'Tài khoản', username: 'user', role: ROLE_PRESETS[session.roleKey as keyof typeof ROLE_PRESETS] } } }
+    }
+    if (url.startsWith('/api/shifts')) {
+      return { data: { success: true, data: null } }
+    }
+    if (url.startsWith('/api/settings')) {
+      const key = new URL(url, 'http://localhost').searchParams.get('key') ?? ''
+      return {
+        data: {
+          success: true,
+          data: { key, value: settingValues[key] ?? '0', label: null },
+        },
+        mutate: () => Promise.resolve(),
+      }
+    }
+    return {}
   },
 }))
 
@@ -125,4 +138,37 @@ it('ADMIN: lối tắt xếp từ dùng nhiều tới ít, đủ mọi màn củ
 it('MANAGER có lối tắt Kho (Kho quầy), STAFF thì không', () => {
   expect(renderFor('MANAGER')).toContain('href="/inventory"')
   expect(renderFor('STAFF')).not.toContain('href="/inventory"')
+})
+
+it('ADMIN thấy thẻ Cấu hình hệ thống và mặc định thu gọn', () => {
+  const html = renderFor('ADMIN')
+
+  expect(html).toContain('Cấu hình hệ thống')
+  expect(html).toContain('aria-controls="system-settings"')
+  expect(html).toContain('aria-expanded="false"')
+  expect(html).toContain('title="Mở rộng cấu hình hệ thống"')
+})
+
+it('không phải admin không thấy Cấu hình hệ thống', () => {
+  expect(renderFor('TEACHER')).not.toContain('Cấu hình hệ thống')
+})
+
+it('ADMIN thấy giá trị cấu hình hiện tại; chưa cấu hình ghi Chưa cài đặt', () => {
+  settingValues.PARKING_FEE_UNIT_PRICE = '10000'
+  settingValues.LOCKER_FEE_PER_MONTH = '50000'
+  settingValues.LOCKER_TOTAL_COUNT = ''
+  settingValues.MEMBERSHIP_HOLD_FEE_PER_MONTH = '100000'
+  try {
+    const html = renderFor('ADMIN')
+
+    expect(html).toContain('10.000đ/xe')
+    expect(html).toContain('50.000đ/tháng')
+    expect(html).toContain('100.000đ/tháng')
+    expect(html).toContain('Chưa cài đặt')
+  } finally {
+    delete settingValues.PARKING_FEE_UNIT_PRICE
+    delete settingValues.LOCKER_FEE_PER_MONTH
+    delete settingValues.LOCKER_TOTAL_COUNT
+    delete settingValues.MEMBERSHIP_HOLD_FEE_PER_MONTH
+  }
 })

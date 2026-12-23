@@ -11,13 +11,15 @@ import {
   BarChart3,
   BowArrow,
   CalendarClock,
-  Car,
+  ChevronDown,
   Clock,
   GraduationCap,
+  Lock,
   LogOut,
   Monitor,
   Moon,
   Package,
+  Save,
   School,
   Settings,
   ShieldCheck,
@@ -37,7 +39,8 @@ import { useToast } from "@/components/ui/toast";
 import { useApi } from "@/hooks/use-api";
 import { apiJson } from "@/lib/api";
 import { hasAccess, moduleAccessible } from "@/lib/shared/permissions";
-import { formatClock, money } from "@/features/pos/format";
+import { formatVND } from "@/lib/shared/utils";
+import { formatClock } from "@/features/pos/format";
 import type { Shift, UserSession } from "@/features/pos/types";
 import { CalendarConnection } from "@/features/students/calendar-connection";
 import { useTheme, type Theme } from "@/hooks/use-theme";
@@ -55,16 +58,44 @@ const themeOptions: ThemeOption[] = [
   { value: "system", label: "Hệ thống", Icon: Monitor },
 ];
 
+interface SettingRow {
+  key: string;
+  value: string;
+  label: string | null;
+}
+
+interface SystemSettingDef {
+  key: string;
+  label: string;
+  unit: string;
+  step: number;
+  format: "money" | "count";
+}
+
+const SYSTEM_SETTINGS: SystemSettingDef[] = [
+  { key: "PARKING_FEE_UNIT_PRICE", label: "Phí gửi xe", unit: "đ/xe", step: 1000, format: "money" },
+  { key: "LOCKER_FEE_PER_MONTH", label: "Phí locker", unit: "đ/tháng", step: 1000, format: "money" },
+  { key: "LOCKER_TOTAL_COUNT", label: "Số locker", unit: "tủ", step: 1, format: "count" },
+  { key: "MEMBERSHIP_HOLD_FEE_PER_MONTH", label: "Phí bảo lưu", unit: "đ/tháng", step: 1000, format: "money" },
+];
+
+const SETTING_FETCH_OPTIONS = { dedupingInterval: 300_000, revalidateOnFocus: false };
+
+function formatSettingValue(def: SystemSettingDef, raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "Chưa cài đặt";
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return trimmed;
+  if (def.format === "money") return `${formatVND(num)}${def.unit.slice(1)}`;
+  return `${num.toLocaleString("vi-VN")} ${def.unit}`;
+}
+
 export function MoreScreen() {
   const router = useRouter();
   const { success: notifySuccess, error: notifyError } = useToast();
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [parkingFeeValue, setParkingFeeValue] = useState("");
-  const [parkingFeeSaving, setParkingFeeSaving] = useState(false);
-
-  const PARKING_FEE_KEY = "PARKING_FEE_UNIT_PRICE";
 
   const { data: userData, isLoading: userLoading } = useApi<UserSession>(
     "/api/auth/me",
@@ -76,10 +107,10 @@ export function MoreScreen() {
   const user = userData?.data ?? null;
   const perms = user?.role?.permissions ?? [];
   const roleKey = user?.role?.key;
-  // Quyền sửa cài đặt hệ thống (phí gửi xe...)
+  // Quyền sửa cài đặt hệ thống (phí gửi xe, locker, bảo lưu...)
   const isAdmin = hasAccess(perms, roleKey, "settings.edit");
   // Trực quầy — giữ trạng thái ca + gọi API ca; user chỉ Đào tạo không gọi
-  const isCounterStaff = hasAccess(perms, roleKey, "sessions.view", "sessions.checkin", "shifts.view");
+  const isCounterStaff = hasAccess(perms, roleKey, "sessions.view", "sessions.checkin", "shifts.view", "shifts.open", "shifts.join");
   const canLoadShift = isCounterStaff;
   const { data: shiftData, isLoading: shiftLoading } = useApi<Shift | null>(
     canLoadShift ? "/api/shifts?current=true" : null,
@@ -88,14 +119,6 @@ export function MoreScreen() {
       revalidateOnFocus: false,
     },
   );
-  const { data: parkingFeeData } = useApi<{
-    key: string;
-    value: string;
-    label: string | null;
-  }>(isAdmin ? `/api/settings?key=${PARKING_FEE_KEY}` : null, {
-    dedupingInterval: 300_000,
-    revalidateOnFocus: false,
-  });
 
   const shift = shiftData?.data ?? null;
   const loading = userLoading || shiftLoading;
@@ -106,19 +129,13 @@ export function MoreScreen() {
     setMounted(true);
   }, []);
 
-  useEffect(() => {
-    if (parkingFeeData?.data && !parkingFeeValue) {
-      setParkingFeeValue(parkingFeeData.data.value);
-    }
-  }, [parkingFeeData, parkingFeeValue]);
-
-  const canViewShifts = hasAccess(perms, roleKey, "shifts.view");
   // Lối tắt khai báo theo nhóm quyền — nhóm không có quyền nào thì ẩn hoàn toàn
   const allShortcuts = [
-    { href: "/shifts", label: "Ca làm", Icon: Clock, groups: ["shifts"] },
+    { href: "/shifts", label: "Ca làm", Icon: Clock, groups: ["shifts"], requiredPermissions: ["shifts.view"] },
     { href: "/bookings", label: "Đặt Lịch", Icon: CalendarClock, groups: ["bookings"] },
     { href: "/staff", label: "Nhân viên", Icon: UserCog, groups: ["users"] },
     { href: "/customers", label: "Hội viên", Icon: ShieldCheck, groups: ["customers", "memberships"] },
+    { href: "/lockers", label: "Locker", Icon: Lock, groups: ["lockers"] },
     { href: "/lessons", label: "Lịch học", Icon: GraduationCap, groups: ["lessons", "classes", "students"] },
     { href: "/pricing", label: "Bảng giá", Icon: Banknote, groups: ["pricing"] },
     { href: "/classes", label: "Lớp học", Icon: School, groups: ["classes", "lessons", "students"] },
@@ -133,7 +150,9 @@ export function MoreScreen() {
   ];
 
   const shortcutLinks = allShortcuts.filter((item) =>
-    item.groups.some((group) => moduleAccessible(perms, group, roleKey)),
+    item.requiredPermissions
+      ? hasAccess(perms, roleKey, ...item.requiredPermissions)
+      : item.groups.some((group) => moduleAccessible(perms, group, roleKey)),
   );
 
   const handleLogout = async () => {
@@ -154,33 +173,6 @@ export function MoreScreen() {
       notifyError("Lỗi kết nối máy chủ");
     } finally {
       setLoggingOut(false);
-    }
-  };
-
-  const handleSaveParkingFee = async () => {
-    setParkingFeeSaving(true);
-    try {
-      const data = await apiJson<{ key: string; value: string }>(
-        "/api/settings",
-          {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            key: PARKING_FEE_KEY,
-            value: parkingFeeValue,
-            label: "Phí gửi xe (VNĐ/xe)",
-          }),
-        },
-      );
-      if (!data.success) {
-        notifyError(data.error || "Không lưu được phí gửi xe");
-        return;
-      }
-      notifySuccess("Đã cập nhật phí gửi xe");
-    } catch {
-      notifyError("Lỗi kết nối máy chủ");
-    } finally {
-      setParkingFeeSaving(false);
     }
   };
 
@@ -256,17 +248,7 @@ export function MoreScreen() {
           </section>
         )}
 
-        {isAdmin && (
-        <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-            <SectionTitle title="Cấu hình hệ thống" />
-            <ParkingFeeConfig
-              value={parkingFeeValue}
-              saving={parkingFeeSaving}
-              onChange={setParkingFeeValue}
-              onSave={handleSaveParkingFee}
-            />
-        </section>
-      )}
+        {isAdmin && <SystemSettingsSection />}
 
           <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
           <SectionTitle title="Giao diện" />
@@ -356,57 +338,194 @@ function ShortcutCard({
   );
 }
 
-function ParkingFeeConfig({
-  value,
-  saving,
-  onChange,
-  onSave,
-}: {
-  value: string;
-  saving: boolean;
-  onChange: (value: string) => void;
-  onSave: () => void;
-}) {
-  const numericValue = Number(value) || 0;
+function SystemSettingsSection() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const parking = useApi<SettingRow>(
+    "/api/settings?key=PARKING_FEE_UNIT_PRICE",
+    SETTING_FETCH_OPTIONS
+  );
+  const lockerFee = useApi<SettingRow>(
+    "/api/settings?key=LOCKER_FEE_PER_MONTH",
+    SETTING_FETCH_OPTIONS
+  );
+  const lockerCount = useApi<SettingRow>(
+    "/api/settings?key=LOCKER_TOTAL_COUNT",
+    SETTING_FETCH_OPTIONS
+  );
+  const holdFee = useApi<SettingRow>(
+    "/api/settings?key=MEMBERSHIP_HOLD_FEE_PER_MONTH",
+    SETTING_FETCH_OPTIONS
+  );
+
+  const items = [
+    { def: SYSTEM_SETTINGS[0], state: parking },
+    { def: SYSTEM_SETTINGS[1], state: lockerFee },
+    { def: SYSTEM_SETTINGS[2], state: lockerCount },
+    { def: SYSTEM_SETTINGS[3], state: holdFee },
+  ];
 
   return (
-    <div className="mt-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <Car size={16} className="text-zinc-500 dark:text-zinc-400" />
-        <Label
-          htmlFor="parking-fee"
-          className="text-sm font-medium text-zinc-950 dark:text-white"
-        >
-          Phí gửi xe
-        </Label>
-      </div>
-      <div className="flex items-center gap-2">
-        <Input
-          id="parking-fee"
-          type="number"
-          min={0}
-          step={1000}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          placeholder="0"
-          className="flex-1"
+    <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <button
+        type="button"
+        onClick={() => setSettingsOpen((open) => !open)}
+        aria-expanded={settingsOpen}
+        aria-controls="system-settings"
+        title={settingsOpen ? "Thu gọn cấu hình hệ thống" : "Mở rộng cấu hình hệ thống"}
+        className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <Settings size={16} className="shrink-0 text-zinc-400" aria-hidden />
+          <span className="text-sm font-semibold text-zinc-950 dark:text-white">
+            Cấu hình hệ thống
+          </span>
+        </span>
+        <ChevronDown
+          size={16}
+          aria-hidden
+          className={`shrink-0 text-text-tertiary transition-transform duration-200 ${
+            settingsOpen ? "rotate-180" : ""
+          }`}
         />
-        <span className="text-sm text-zinc-500 dark:text-zinc-400">VNĐ/xe</span>
+      </button>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 px-4 pb-3 text-xs">
+        {items.map(({ def, state }) => {
+          const loaded = state.data !== undefined;
+          const raw = state.data?.success ? (state.data.data?.value ?? "") : "";
+          const isSet = loaded && raw.trim() !== "";
+          const display = loaded ? formatSettingValue(def, raw) : "Đang tải...";
+          return (
+            <div
+              key={def.key}
+              className="flex min-w-0 items-baseline justify-between gap-2"
+            >
+              <dt className="shrink-0 text-text-tertiary">{def.label}</dt>
+              <dd
+                className={`min-w-0 break-words text-right tabular-nums ${
+                  isSet ? "font-medium text-text-primary" : "text-text-tertiary"
+                }`}
+              >
+                {display}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      {/* Grid-rows 0fr→1fr để đóng/mở mượt, giữ nội dung trong DOM.
+          `inert` khi đóng để input/nút bên trong không nhận focus bàn phím. */}
+      <div
+        id="system-settings"
+        className="grid transition-[grid-template-rows,opacity] duration-200 ease-out"
+        style={{
+          gridTemplateRows: settingsOpen ? "1fr" : "0fr",
+          opacity: settingsOpen ? 1 : 0,
+        }}
+        aria-hidden={!settingsOpen}
+        inert={!settingsOpen}
+      >
+        <div className="overflow-hidden">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-1 border-t border-zinc-200 px-4 py-2 dark:border-zinc-800 sm:grid-cols-2">
+            {items.map(({ def, state }) => (
+              <AdminNumberSetting
+                key={def.key}
+                settingKey={def.key}
+                label={def.label}
+                unit={def.unit}
+                step={def.step}
+                currentValue={state.data?.success ? (state.data.data?.value ?? "") : ""}
+                currentLoaded={state.data !== undefined}
+                onSaved={() => state.mutate()}
+              />
+            ))}
+          </div>
+        </div>
       </div>
-      {numericValue > 0 && (
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Hiện tại: {money(numericValue)}/xe
-        </p>
-        )}
+    </section>
+  );
+}
+
+function AdminNumberSetting({
+  settingKey,
+  label,
+  unit,
+  step = 1000,
+  currentValue,
+  currentLoaded,
+  onSaved,
+}: {
+  settingKey: string;
+  label: string;
+  unit: string;
+  step?: number;
+  currentValue: string;
+  currentLoaded: boolean;
+  onSaved: () => Promise<unknown>;
+}) {
+  const { success: notifySuccess, error: notifyError } = useToast();
+  const [value, setValue] = useState("");
+  const [initialized, setInitialized] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!initialized && currentLoaded) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setValue(currentValue);
+      setInitialized(true);
+    }
+  }, [initialized, currentLoaded, currentValue]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const result = await apiJson<{ key: string; value: string }>("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: settingKey, value, label }),
+      });
+      if (!result.success) {
+        notifyError(result.error || `Không lưu được ${label}`);
+        return;
+      }
+      await onSaved();
+      notifySuccess(`Đã cập nhật ${label}`);
+    } catch {
+      notifyError("Lỗi kết nối máy chủ");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const id = `setting-${settingKey}`;
+  return (
+    <div className="flex min-h-11 items-center gap-2">
+      <Label htmlFor={id} className="min-w-0 flex-1">
+        {label}
+      </Label>
+      <div className="w-24 shrink-0 sm:w-28">
+        <Input
+          id={id}
+          type="number"
+          inputMode="numeric"
+          min={0}
+          step={step}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="Chưa cài đặt"
+          className="text-right tabular-nums placeholder:text-xs"
+        />
+      </div>
+      <span className="w-14 shrink-0 text-xs text-text-tertiary">{unit}</span>
       <Button
         variant="contrast"
         size="sm"
+        icon={Save}
         loading={saving}
         disabled={saving || Number(value) < 0}
-        onClick={onSave}
-      >
-        {saving ? "Đang lưu..." : "Lưu cấu hình"}
-      </Button>
+        onClick={handleSave}
+        className="h-11 w-11 shrink-0"
+        aria-label={`Lưu ${label}`}
+        title={`Lưu ${label}`}
+      />
     </div>
   );
 }

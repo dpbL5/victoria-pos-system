@@ -31,7 +31,7 @@ import { PaymentMethodPicker } from '@/features/pos/payment-method-picker'
 import { RenewMemberDialog, type RenewMemberInput } from './renew-member-dialog'
 import type { Customer, Membership, MembershipPlan, PaymentMethod, Shift, UserSession } from '@/features/pos/types'
 
-type MemberStatus = 'ACTIVE' | 'EXPIRED' | 'NONE'
+type MemberStatus = 'ACTIVE' | 'HOLD' | 'EXPIRED' | 'NONE'
 type StatusFilter = 'ALL' | MemberStatus
 
 interface MemberCustomer extends Customer {
@@ -90,6 +90,7 @@ export function MemberScreen() {
   const stats = useMemo(() => ({
     total: members.length,
     active: members.filter((member) => member.membershipStatus === 'ACTIVE').length,
+    hold: members.filter((member) => member.membershipStatus === 'HOLD').length,
     expired: members.filter((member) => member.membershipStatus === 'EXPIRED').length,
     none: members.filter((member) => member.membershipStatus === 'NONE').length,
   }), [members])
@@ -112,7 +113,7 @@ export function MemberScreen() {
 
   const renderMembershipStatus = useCallback((item: MemberCustomer) => {
     // Hiển thị ngày hết hạn xa nhất (đã cộng dồn), không phải kỳ đang chạy
-    if (item.membershipStatus === 'ACTIVE') {
+    if (item.membershipStatus === 'ACTIVE' || item.membershipStatus === 'HOLD') {
       const expiry = item.latestMembership?.expiresAt ?? item.currentMembership?.expiresAt
       if (expiry) return formatDay(expiry)
     }
@@ -211,6 +212,9 @@ export function MemberScreen() {
           </FilterButton>
           <FilterButton active={statusFilter === 'ACTIVE'} onClick={() => setStatusFilter('ACTIVE')}>
             Còn hạn: {stats.active}
+          </FilterButton>
+          <FilterButton active={statusFilter === 'HOLD'} onClick={() => setStatusFilter('HOLD')}>
+            Bảo lưu: {stats.hold}
           </FilterButton>
           <FilterButton active={statusFilter === 'EXPIRED'} onClick={() => setStatusFilter('EXPIRED')}>
             Hết hạn: {stats.expired}
@@ -347,6 +351,9 @@ function StatusBadge({ status }: { status: MemberStatus }) {
       </span>
     )
   }
+  if (status === 'HOLD') {
+    return <Badge variant="warning" size="sm">Bảo lưu</Badge>
+  }
   if (status === 'EXPIRED') {
     return (
       <span role="img" aria-label="Hết hạn" title="Hết hạn">
@@ -380,6 +387,12 @@ function RegisterMemberDialog({
   const [planId, setPlanId] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH')
   const [notes, setNotes] = useState('')
+  const [locker, setLocker] = useState(false)
+
+  const { data: lockerFeeData } = useApi<{ key: string; value: string; label: string | null }>(
+    open ? '/api/settings?key=LOCKER_FEE_PER_MONTH' : null,
+    { dedupingInterval: 300_000, revalidateOnFocus: false }
+  )
 
   useEffect(() => {
     if (!open) return
@@ -389,10 +402,19 @@ function RegisterMemberDialog({
     setPlanId(plans[0]?.id ?? '')
     setPaymentMethod('CASH')
     setNotes('')
+    setLocker(false)
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [open, plans])
 
   const selectedPlan = plans.find((plan) => plan.id === planId)
+  const durationMonths = selectedPlan?.durationMonths ?? 0
+  const lockerFeeRaw = lockerFeeData?.data?.value ?? ''
+  const lockerFeePerMonth = Number(lockerFeeRaw)
+  const lockerConfigured = lockerFeeRaw.trim() !== ''
+    && Number.isFinite(lockerFeePerMonth)
+    && lockerFeePerMonth >= 0
+  const lockerFee = locker && lockerConfigured ? durationMonths * lockerFeePerMonth : 0
+  const totalAmount = toNumber(selectedPlan?.price) + lockerFee
 
   const submit = async () => {
     // Guard đồng bộ — chặn click trùng ngay lập tức (không chờ setState re-render)
@@ -415,6 +437,7 @@ function RegisterMemberDialog({
         planId,
         paymentMethod,
         notes: notes.trim() || undefined,
+        locker: locker && lockerConfigured,
       }))
       if (!data.success) {
         notifyError(data.error || 'Không đăng ký được hội viên')
@@ -454,6 +477,13 @@ function RegisterMemberDialog({
         onPlanChange={setPlanId}
         onPaymentMethodChange={setPaymentMethod}
         onNotesChange={setNotes}
+        lockerConfigured={lockerConfigured}
+        lockerFeePerMonth={lockerFeePerMonth}
+        lockerEnabled={locker}
+        durationMonths={durationMonths}
+        lockerFee={lockerFee}
+        totalAmount={totalAmount}
+        onLockerChange={setLocker}
         showProfileFields
       />
     </Modal>
@@ -470,11 +500,18 @@ function MemberPaymentForm({
   notes,
   selectedPlan,
   showProfileFields,
+  lockerConfigured,
+  lockerFeePerMonth,
+  lockerEnabled,
+  durationMonths,
+  lockerFee,
+  totalAmount,
   onFullNameChange,
   onPhoneChange,
   onPlanChange,
   onPaymentMethodChange,
   onNotesChange,
+  onLockerChange,
 }: {
   fullName?: string
   phone?: string
@@ -484,12 +521,20 @@ function MemberPaymentForm({
   notes: string
   selectedPlan?: MembershipPlan
   showProfileFields?: boolean
+  lockerConfigured?: boolean
+  lockerFeePerMonth?: number
+  lockerEnabled?: boolean
+  durationMonths?: number
+  lockerFee?: number
+  totalAmount?: number
   onFullNameChange?: (value: string) => void
   onPhoneChange?: (value: string) => void
   onPlanChange: (value: string) => void
   onPaymentMethodChange: (value: PaymentMethod) => void
   onNotesChange: (value: string) => void
+  onLockerChange?: (value: boolean) => void
 }) {
+  const amount = totalAmount ?? toNumber(selectedPlan?.price)
   return (
     <div className="space-y-3">
       {showProfileFields && (
@@ -530,11 +575,45 @@ function MemberPaymentForm({
         </Select>
       </div>
 
+      {(durationMonths ?? 0) > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-text-secondary">
+            Dịch vụ thêm (tuỳ chọn)
+          </p>
+          <label
+            className={`flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-800 dark:bg-zinc-950 ${
+              lockerConfigured ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+            }`}
+          >
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-info"
+              checked={!!lockerEnabled && !!lockerConfigured}
+              disabled={!lockerConfigured}
+              onChange={(event) => onLockerChange?.(event.target.checked)}
+            />
+            <span>
+              <span className="font-medium text-zinc-950 dark:text-white">
+                Thuê locker (1 tủ)
+                {lockerConfigured
+                  ? ` — ${money((durationMonths ?? 0) * (lockerFeePerMonth ?? 0))}`
+                  : ''}
+              </span>
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                {lockerConfigured
+                  ? `${durationMonths} tháng × ${money(lockerFeePerMonth ?? 0)}/tháng · hết kỳ tự trả tủ`
+                  : 'Chưa cấu hình phí locker trong Cài đặt'}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
+
       <PaymentMethodPicker
-        key={planId}
+        key={`${planId}-${lockerEnabled ? 'locker' : 'no'}`}
         id="member-payment"
         label="Phương thức thanh toán"
-        amount={toNumber(selectedPlan?.price)}
+        amount={amount}
         method={paymentMethod}
         onMethodChange={onPaymentMethodChange}
       />
@@ -549,11 +628,21 @@ function MemberPaymentForm({
         />
       </div>
 
-      <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
+      <div className="space-y-1 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+          <span>Phí hội viên</span>
+          <span>{money(selectedPlan?.price)}</span>
+        </div>
+        {(lockerFee ?? 0) > 0 && (
+          <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+            <span>Dịch vụ Locker</span>
+            <span>{money(lockerFee)}</span>
+          </div>
+        )}
         <div className="flex justify-between text-sm">
           <span className="text-zinc-500 dark:text-zinc-400">Tổng thu</span>
           <span className="font-semibold text-zinc-950 dark:text-white">
-            {money(selectedPlan?.price)}
+            {money(amount)}
           </span>
         </div>
       </div>

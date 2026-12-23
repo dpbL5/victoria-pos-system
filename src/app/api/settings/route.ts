@@ -19,6 +19,12 @@ const updateSchema = z.object({
   label: z.string().max(200).optional(),
 })
 
+const NUMERIC_SETTINGS = {
+  [SETTING_KEYS.LOCKER_TOTAL_COUNT]: { min: 0, max: 99_999, message: 'Tổng số locker phải là số nguyên không âm' },
+  [SETTING_KEYS.LOCKER_FEE_PER_MONTH]: { min: 0, max: 1_000_000_000, message: 'Phí locker phải là số nguyên không âm' },
+  [SETTING_KEYS.MEMBERSHIP_HOLD_FEE_PER_MONTH]: { min: 0, max: 1_000_000_000, message: 'Phí bảo lưu phải là số nguyên không âm' },
+} as const
+
 export async function GET(request: NextRequest) {
   try {
     await requireAuth()
@@ -53,6 +59,14 @@ export async function PUT(request: NextRequest) {
 
     if (!Object.values(SETTING_KEYS).includes(parsed.data.key as typeof SETTING_KEYS[keyof typeof SETTING_KEYS])) {
       return apiError({ code: 'VALIDATION', message: 'Không hỗ trợ cài đặt này', status: 400 })
+    }
+
+    if (parsed.data.key in NUMERIC_SETTINGS) {
+      const rule = NUMERIC_SETTINGS[parsed.data.key as keyof typeof NUMERIC_SETTINGS]
+      const value = parsed.data.value.trim()
+      if (!/^\d+$/.test(value) || Number(value) < rule.min || Number(value) > rule.max) {
+        return apiError({ code: 'VALIDATION', message: rule.message, status: 400 })
+      }
     }
 
     const result = await updateSetting({

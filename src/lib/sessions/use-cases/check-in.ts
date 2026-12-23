@@ -228,7 +228,11 @@ async function checkInRegisteredCustomer(
 
   if (customer.type === 'MEMBER') {
     const activeMembership = await deps.membership.findActive(customer.id, now)
-    if (!activeMembership) return err('MEMBERSHIP_REQUIRED')
+    if (!activeMembership) {
+      const activeHold = await deps.membership.findActiveHold(customer.id, now)
+      if (activeHold) return err('MEMBERSHIP_ON_HOLD', activeHold.resumeAt.toISOString())
+      return err('MEMBERSHIP_REQUIRED')
+    }
     membershipId = activeMembership.id
   }
 
@@ -260,6 +264,19 @@ export function mapCheckInError(error: DomainError): HttpErrorInfo {
         message: 'Hội viên chưa có gói còn hiệu lực. Vui lòng gia hạn trước khi check-in.',
         status: 409,
       }
+    case 'MEMBERSHIP_ON_HOLD': {
+      const resumeAt = error.detail ? new Date(error.detail) : null
+      const dateLabel = resumeAt && !Number.isNaN(resumeAt.getTime())
+        ? resumeAt.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+        : null
+      return {
+        code: 'MEMBERSHIP_ON_HOLD',
+        message: dateLabel
+          ? `Hội viên đang bảo lưu đến ${dateLabel}. Vui lòng huỷ bảo lưu trước khi check-in.`
+          : 'Hội viên đang bảo lưu. Vui lòng huỷ bảo lưu trước khi check-in.',
+        status: 409,
+      }
+    }
     case 'SHIFT_REQUIRED':
       return { code: 'SHIFT_REQUIRED', message: 'Cần mở hoặc tham gia ca trước khi check-in', status: 409 }
     default:

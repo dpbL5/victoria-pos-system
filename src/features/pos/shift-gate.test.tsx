@@ -41,4 +41,13 @@ describe('ShiftGate — chế độ chưa mở ca', () => {
     expect(html).toContain('Tham gia ca')
     expect(html).not.toContain('Chưa mở ca')
   })
+
+  it('thiếu quyền shifts.join thì ẩn nút tham gia ca đang mở', () => {
+    const html = renderToStaticMarkup(
+      <ShiftGate openShiftAt="2026-09-30T01:53:22.605Z" submitting={false} onOpen={noop} canJoin={false} />
+    )
+
+    expect(html).not.toContain('>Tham gia ca<')
+    expect(html).toContain('không có quyền tham gia ca')
+  })
 })

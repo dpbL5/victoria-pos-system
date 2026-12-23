@@ -146,8 +146,10 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const auth = await requireMutationAuth(request)
-    if (!userHasPermission(auth, 'shifts.open')) {
-      return apiError({ code: 'FORBIDDEN', message: 'Bạn không có quyền mở ca', status: 403 })
+    const canOpen = userHasPermission(auth, 'shifts.open')
+    const canJoin = userHasPermission(auth, 'shifts.join')
+    if (!canOpen && !canJoin) {
+      return apiError({ code: 'FORBIDDEN', message: 'Bạn không có quyền mở hoặc tham gia ca', status: 403 })
     }
 
     const body = await request.json()
@@ -162,6 +164,8 @@ export async function POST(request: NextRequest) {
       openingCash: parsed.data.openingCash,
       notes: parsed.data.notes,
       toolCounts: parsed.data.toolCounts,
+      canOpen,
+      canJoin,
     })
     if (!result.ok) return apiError(mapOpenOrJoinShiftError(result.error))
 
