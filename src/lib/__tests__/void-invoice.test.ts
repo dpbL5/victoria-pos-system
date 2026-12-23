@@ -25,6 +25,7 @@ function makeInvoice(overrides: Partial<VoidInvoiceTarget> = {}): VoidInvoiceTar
         id: 'item-1',
         type: 'PRODUCT',
         productId: 'prod-1',
+        quantity: 2,
         stockMovements: [
           { id: 'sm-1', productId: 'prod-1', quantity: 2 },
         ],
@@ -67,9 +68,21 @@ function makeRepositories(overrides: Partial<Repositories['billing']> = {}): Rep
     membership: {
       findLatest: vi.fn(async () => null),
       findActive: vi.fn(async () => null),
+      findById: vi.fn(),
       create: vi.fn(),
       cancel: vi.fn(async () => ({ count: 1 })),
       findManyByCustomer: vi.fn(),
+      updateExpiresAt: vi.fn(),
+      findActiveHold: vi.fn(async () => null),
+      findHoldByMembership: vi.fn(),
+      findHoldById: vi.fn(),
+      createHold: vi.fn(),
+      cancelHold: vi.fn(),
+      setHoldInvoice: vi.fn(),
+      reverseHoldOnVoid: vi.fn(async () => ({ count: 1 })),
+      shiftFutureMemberships: vi.fn(),
+      countLockerHolders: vi.fn(),
+      listLockerHolders: vi.fn(),
     },
     membershipPlan: { findById: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), countUsage: vi.fn(), delete: vi.fn() },
     customer: { findById: vi.fn(), findByIdIncludingDeleted: vi.fn(), findByIdWithCount: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn(), softDelete: vi.fn(), addSpend: vi.fn(), recordPlay: vi.fn(), findByPhone: vi.fn(), countWalkInsBetween: vi.fn() },
@@ -91,6 +104,7 @@ function makeRepositories(overrides: Partial<Repositories['billing']> = {}): Rep
       findManyWithCount: vi.fn(),
       findByIdExport: vi.fn(),
       adjustCashDifference: vi.fn(),
+      updateReconciliation: vi.fn(),
     },
     pricing: {
       findApplicableRule: vi.fn(),
@@ -138,6 +152,7 @@ function makeRepositories(overrides: Partial<Repositories['billing']> = {}): Rep
       updatePricingGroup: vi.fn(),
       update: vi.fn(),
       decrementGroupRemaining: vi.fn(),
+      incrementGroupRemaining: vi.fn(async () => ({ remainingCount: 1 })),
       sumRemainingPlayers: vi.fn(),
       findByIdWithPlayers: vi.fn(),
       findPlayersForPause: vi.fn(),
@@ -147,6 +162,7 @@ function makeRepositories(overrides: Partial<Repositories['billing']> = {}): Rep
       resumePlayersForSession: vi.fn(),
       renamePlayer: vi.fn(),
       markPlayersCheckedOut: vi.fn(),
+      clearPlayersCheckedOut: vi.fn(async () => {}),
       movePlayersToGroup: vi.fn(async () => {}),
     },
     product: {
@@ -243,6 +259,7 @@ describe('runVoidInvoice', () => {
       status: 'CANCELLED',
       reversedStockItems: 2,
       cancelledMemberships: 0,
+      reversedHolds: 0,
     })
 
     // reverseStock: 1 lần cho item của hoá đơn PAID
@@ -282,6 +299,7 @@ describe('runVoidInvoice', () => {
           id: 'item-draft',
           type: 'PRODUCT',
           productId: 'prod-2',
+          quantity: 1,
           stockMovements: [{ id: 'sm-2', productId: 'prod-2', quantity: 1 }],
         },
       ]),
@@ -305,7 +323,7 @@ describe('runVoidInvoice', () => {
     const repos = makeRepositories({
       findVoidTarget: vi.fn(async () =>
         makeInvoice({
-          items: [{ id: 'item-2', type: 'SERVICE', productId: null, stockMovements: [] }],
+          items: [{ id: 'item-2', type: 'SERVICE', productId: null, quantity: 1, stockMovements: [] }],
         })
       ),
     })
@@ -322,7 +340,7 @@ describe('runVoidInvoice', () => {
           grandTotal: 500000,
           membershipIds: ['mem-1'],
           items: [
-            { id: 'item-mem', type: 'MEMBERSHIP_FEE', productId: null, stockMovements: [] },
+            { id: 'item-mem', type: 'MEMBERSHIP_FEE', productId: null, quantity: 1, stockMovements: [] },
           ],
         })
       ),
@@ -340,6 +358,64 @@ describe('runVoidInvoice', () => {
     })
   })
 
+  it('void hoá đơn phí bảo lưu: đảo ngược bảo lưu, không cancel membership', async () => {
+    const repos = makeRepositories({
+      findVoidTarget: vi.fn(async () =>
+        makeInvoice({
+          sessionId: null,
+          grandTotal: 300000,
+          membershipIds: ['mem-1'],
+          items: [{
+            id: 'item-hold',
+            type: 'MEMBERSHIP_FEE',
+            productId: null,
+            quantity: 3,
+            metadata: { kind: 'MEMBERSHIP_HOLD', holdId: 'hold-1', membershipId: 'mem-1' },
+            stockMovements: [],
+          }],
+        })
+      ),
+    })
+    const result = await runVoidInvoice(repos, input)
+
+    expect(result.reversedHolds).toBe(1)
+    expect(result.cancelledMemberships).toBe(0)
+    expect(repos.membership.reverseHoldOnVoid).toHaveBeenCalledWith(
+      'hold-1',
+      expect.any(Date),
+      'staff-1'
+    )
+    expect(repos.membership.cancel).not.toHaveBeenCalled()
+    expect(repos.customer.addSpend).toHaveBeenCalledWith('cust-1', -300000)
+    const auditCall = (repos.audit.append as ReturnType<typeof vi.fn>).mock.calls[0][0]
+    expect(auditCall.details).toMatchObject({ reversedHolds: 1, cancelledMemberships: 0 })
+  })
+
+  it('rollback HOLD_NOT_VOIDABLE khi bảo lưu đã kết thúc/đã huỷ', async () => {
+    const repos = makeRepositories({
+      findVoidTarget: vi.fn(async () =>
+        makeInvoice({
+          sessionId: null,
+          grandTotal: 300000,
+          membershipIds: ['mem-1'],
+          items: [{
+            id: 'item-hold',
+            type: 'MEMBERSHIP_FEE',
+            productId: null,
+            quantity: 3,
+            metadata: { kind: 'MEMBERSHIP_HOLD', holdId: 'hold-1', membershipId: 'mem-1' },
+            stockMovements: [],
+          }],
+        })
+      ),
+    })
+    repos.membership.reverseHoldOnVoid = vi.fn(async () => ({ count: 0 }))
+
+    await expectVoidError(repos, input, 'HOLD_NOT_VOIDABLE')
+    expect(repos.billing.markInvoiceCancelled).not.toHaveBeenCalled()
+    expect(repos.customer.addSpend).not.toHaveBeenCalled()
+  })
+
   it('hoá đơn thường không đụng tới kỳ hội viên', async () => {
     const repos = makeRepositories()
     await runVoidInvoice(repos, input)
@@ -354,7 +430,7 @@ describe('runVoidInvoice', () => {
         makeInvoice({
           membershipIds: ['mem-1'],
           items: [
-            { id: 'item-mem', type: 'MEMBERSHIP_FEE', productId: null, stockMovements: [] },
+            { id: 'item-mem', type: 'MEMBERSHIP_FEE', productId: null, quantity: 1, stockMovements: [] },
           ],
         })
       ),
@@ -364,5 +440,164 @@ describe('runVoidInvoice', () => {
     await expectVoidError(repos, input, 'MEMBERSHIP_NOT_CANCELLABLE')
     expect(repos.billing.markInvoiceCancelled).not.toHaveBeenCalled()
     expect(repos.customer.addSpend).not.toHaveBeenCalled()
+  })
+
+  it('ca đã đóng: void hoá đơn tính lại đối soát và ghi audit điều chỉnh', async () => {
+    const repos = makeRepositories()
+    repos.shift.findByIdForClose = vi.fn(async () => ({
+      id: 'shift-1',
+      status: 'CLOSED',
+      staffId: 'staff-1',
+      participants: [],
+      closingCash: 100_000,
+      expectedCash: 50_000,
+      cashDifference: 50_000,
+    }))
+    repos.shift.calculateExpectedCash = vi.fn(async () => 0)
+
+    await runVoidInvoice(repos, input)
+
+    expect(repos.shift.updateReconciliation).toHaveBeenCalledWith('shift-1', {
+      expectedCash: 0,
+      cashDifference: 100_000,
+    })
+    const actions = (repos.audit.append as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0].action
+    )
+    expect(actions).toContain('SHIFT_RECONCILIATION_CORRECTION')
+  })
+
+  it('void hoá đơn nhiều người (thu trước): trả người về chưa thu + hoàn remainingCount + hoàn tổng khách', async () => {
+    const repos = makeRepositories({
+      findVoidTarget: vi.fn(async () =>
+        makeInvoice({
+          items: [{
+            id: 'item-play',
+            type: 'PLAY_TIME',
+            productId: null,
+            quantity: 1,
+            metadata: {
+              playerPricing: [{ id: 'p1', totalHours: 1, total: 60_000 }],
+              checkoutCount: 1,
+              customerPlay: { hours: 1, spent: 60_000 },
+            },
+            stockMovements: [],
+          }],
+          grandTotal: 60_000,
+        })
+      ),
+    })
+    repos.session.findByIdWithPlayers = vi.fn(async () => ({
+      id: 'session-1',
+      status: 'ACTIVE',
+      pricingGroups: [{
+        id: 'group-1',
+        playerCount: 2,
+        remainingCount: 1,
+        players: [
+          { id: 'p1', checkedOutAt: new Date('2026-08-07T12:00:00Z') },
+          { id: 'p2', checkedOutAt: null },
+        ],
+      }],
+    }) as never)
+
+    await runVoidInvoice(repos, input)
+
+    expect(repos.session.clearPlayersCheckedOut).toHaveBeenCalledWith(['p1'])
+    expect(repos.session.incrementGroupRemaining).toHaveBeenCalledWith('group-1', 1)
+    expect(repos.session.update).not.toHaveBeenCalled()
+    expect(repos.customer.recordPlay).toHaveBeenCalledWith('cust-1', {
+      hours: -1,
+      spent: -60_000,
+    })
+  })
+
+  it('void hoá đơn chốt cuối: mở lại phiên COMPLETED, reset snapshot giá và playerCount', async () => {
+    const repos = makeRepositories({
+      findVoidTarget: vi.fn(async () =>
+        makeInvoice({
+          items: [{
+            id: 'item-play',
+            type: 'PLAY_TIME',
+            productId: null,
+            quantity: 2,
+            metadata: {
+              playerPricing: [{ id: 'p1' }, { id: 'p2' }],
+              checkoutCount: 2,
+              customerPlay: { hours: 2, spent: 100_000 },
+            },
+            stockMovements: [],
+          }],
+          grandTotal: 100_000,
+        })
+      ),
+    })
+    repos.session.findByIdWithPlayers = vi.fn(async () => ({
+      id: 'session-1',
+      status: 'COMPLETED',
+      playerCount: 0,
+      pricingGroups: [{
+        id: 'group-1',
+        playerCount: 2,
+        remainingCount: 0,
+        hourlyRate: 50_000,
+        pricingRuleId: 'rule-1',
+        pricingSnapshot: { ruleId: 'rule-1', name: 'Giờ thường', ratePerHour: 50_000, tiers: [] },
+        players: [
+          { id: 'p1', checkedOutAt: new Date('2026-08-07T12:00:00Z') },
+          { id: 'p2', checkedOutAt: new Date('2026-08-07T12:00:00Z') },
+        ],
+      }],
+    }) as never)
+
+    await runVoidInvoice(repos, input)
+
+    expect(repos.session.clearPlayersCheckedOut).toHaveBeenCalledWith(['p1', 'p2'])
+    expect(repos.session.incrementGroupRemaining).toHaveBeenCalledWith('group-1', 2)
+    expect(repos.session.update).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({
+        status: 'ACTIVE',
+        endTime: null,
+        playerCount: 2,
+        totalAmount: null,
+        promotionRuleId: null,
+      })
+    )
+    expect(repos.session.updatePricingGroup).toHaveBeenCalledWith(
+      'group-1',
+      expect.objectContaining({ hourlyRate: 0, pricingRuleId: null, pricingSnapshot: null })
+    )
+    expect(repos.customer.recordPlay).toHaveBeenCalledWith('cust-1', {
+      hours: -2,
+      spent: -100_000,
+    })
+  })
+
+  it('dòng PRODUCT từ bán kèm không có StockMovement → hoàn tồn theo quantity của item', async () => {
+    const repos = makeRepositories({
+      findVoidTarget: vi.fn(async () =>
+        makeInvoice({
+          items: [{
+            id: 'item-sell',
+            type: 'PRODUCT',
+            productId: 'prod-3',
+            quantity: 2,
+            stockMovements: [],
+          }],
+        })
+      ),
+    })
+
+    const result = await runVoidInvoice(repos, input)
+
+    expect(result.reversedStockItems).toBe(2)
+    expect(repos.billing.reverseStock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invoiceItemId: 'item-sell',
+        productId: 'prod-3',
+        quantity: 2,
+      })
+    )
   })
 })

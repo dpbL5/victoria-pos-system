@@ -6,12 +6,22 @@
 // Không import Prisma runtime, không import use-case/barrel để client bundle
 // không kéo database vào.
 
-import { calculatePromotionDiscount, calculateTieredSubtotal } from '@/lib/promotion-calculation'
-import { calcHours, getVnDay } from '@/lib/shared/utils'
+import { calcHours } from '@/lib/shared/utils'
 import { err, ok } from '@/lib/shared/result'
-import type { Result } from '@/lib/shared/result'
-import type { PlayTimeQuote, PricingRuleSnapshot, PromotionSnapshot } from '@/types'
-import { calculatePlayerPrice } from './pricing-engine'
+import type { DomainError, Result } from '@/lib/shared/result'
+import type {
+  DayType,
+  PlayTimeQuote,
+  PricingRuleSnapshot,
+  PromotionSnapshot,
+} from '@/types'
+import {
+  calculateSegmentedPlayerPrice,
+  ruleCoversAnyInRange,
+  type PlayPricingSegment,
+  type SegmentPromotion,
+  type SegmentPricingRule,
+} from './pricing-segments'
 import {
   groupPausedSeconds,
   playerPauseWithSessionFallback,
@@ -74,17 +84,30 @@ export interface QuoteRule {
   daysOfWeek: number[]
   effectiveFrom: Date
   effectiveTo: Date | null
+  hourFrom?: number
+  hourTo?: number | null
+  dayType?: DayType | null
+  createdAt?: Date | null
 }
 
 export interface ResolvedRules {
   byId: Map<string, QuoteRule>
   auto: QuoteRule | null
+  candidates: RuleRef[]
 }
 
 export interface RuleRef {
+  ruleId: string
   hourlyRate: number
   tiers: Array<{ minHours: number; ratePerHour: number }>
   ruleName: string
+  hourFrom?: number
+  hourTo?: number | null
+  daysOfWeek?: number[]
+  dayType?: DayType | null
+  effectiveFrom?: Date | null
+  effectiveTo?: Date | null
+  createdAt?: Date | null
 }
 
 export interface PendingAssignment {
@@ -101,6 +124,8 @@ export interface PendingGroupPricing {
   groupId?: string
   playerCount: number
   snapshot: PricingRuleSnapshot
+  /** Rule đầy đủ kèm khung giờ từ DB — dùng chia đoạn thay vì snapshot mất lịch */
+  ruleRef?: RuleRef
 }
 
 // ── Selection ───────────────────────────────────────────────────────────
@@ -173,17 +198,26 @@ export function toPricingSnapshot(rule: QuoteRule): PricingRuleSnapshot {
 
 export function ruleRef(rule: QuoteRule): RuleRef {
   return {
+    ruleId: rule.id,
     hourlyRate: Number(rule.ratePerHour),
     tiers: rule.tiers.map((tier) => ({
       minHours: tier.minHours,
       ratePerHour: Number(tier.ratePerHour),
     })),
     ruleName: rule.name,
+    hourFrom: rule.hourFrom ?? 0,
+    hourTo: rule.hourTo === undefined ? null : rule.hourTo,
+    daysOfWeek: rule.daysOfWeek ?? [],
+    dayType: rule.dayType ?? null,
+    effectiveFrom: rule.effectiveFrom ?? null,
+    effectiveTo: rule.effectiveTo ?? null,
+    createdAt: rule.createdAt ?? null,
   }
 }
 
 export function ruleRefFromSnapshot(snapshot: PricingRuleSnapshot): RuleRef {
   return {
+    ruleId: snapshot.ruleId,
     hourlyRate: snapshot.ratePerHour,
     tiers: snapshot.tiers.map((tier) => ({
       minHours: tier.minHours,
@@ -193,12 +227,52 @@ export function ruleRefFromSnapshot(snapshot: PricingRuleSnapshot): RuleRef {
   }
 }
 
+export function ruleRefFromBase(rule: {
+  hourlyRate: number
+  tiers: Array<{ minHours: number; ratePerHour: number }>
+  ruleName: string
+}): RuleRef {
+  return {
+    ruleId: 'legacy-rate',
+    hourlyRate: rule.hourlyRate,
+    tiers: rule.tiers,
+    ruleName: rule.ruleName,
+  }
+}
+
 export function isRuleEffectiveAt(rule: QuoteRule, at: Date): boolean {
-  const currentDay = getVnDay(at)
-  const dayMatches = rule.daysOfWeek.length === 0 || rule.daysOfWeek.includes(currentDay)
-  const effectiveFromOk = rule.effectiveFrom <= at
-  const effectiveToOk = !rule.effectiveTo || rule.effectiveTo >= at
-  return dayMatches && effectiveFromOk && effectiveToOk
+  return ruleCoversAnyInRange(ruleRef(rule), at, new Date(at.getTime() + 1))
+}
+
+export function isRuleEffectiveOnRange(rule: QuoteRule, start: Date, end: Date): boolean {
+  return ruleCoversAnyInRange(ruleRef(rule), start, end)
+}
+
+export function toQuotePromotion(rule: {
+  id: string
+  name: string
+  discountType: string
+  discountValue: unknown
+  hourFrom: number
+  hourTo: number | null
+  daysOfWeek: number[]
+  dayType: string
+  effectiveFrom: Date
+  effectiveTo: Date | null
+  isActive?: boolean
+}): SegmentPromotion {
+  return {
+    ruleId: rule.id,
+    name: rule.name,
+    discountType: rule.discountType as SegmentPromotion['discountType'],
+    discountValue: Number(rule.discountValue),
+    hourFrom: rule.hourFrom,
+    hourTo: rule.hourTo,
+    daysOfWeek: rule.daysOfWeek,
+    dayType: rule.dayType as DayType,
+    effectiveFrom: rule.effectiveFrom,
+    effectiveTo: rule.effectiveTo,
+  }
 }
 
 export function classifySession(session: QuoteSession) {
@@ -273,9 +347,10 @@ function groupRuleMapFor(
   const map = new Map<number, RuleRef>()
   entries.forEach((entry, index) => {
     const snapshot = asSnapshot(entry.group.pricingSnapshot)
-    if (snapshot) map.set(index, ruleRefFromSnapshot(snapshot))
-    else if (pendingGroups[index]?.snapshot) {
-      map.set(index, ruleRefFromSnapshot(pendingGroups[index].snapshot))
+    if (pendingGroups[index]?.ruleRef) {
+      map.set(index, pendingGroups[index].ruleRef!)
+    } else if (snapshot) {
+      map.set(index, ruleRefFromSnapshot(snapshot))
     }
   })
   return map
@@ -330,7 +405,7 @@ export function planSelection(
       const input = groups[index]
       const rule = rules.byId.get(input.pricingRuleId)
       if (!rule) return err('PRICING_RULE_NOT_FOUND')
-      if (!isRuleEffectiveAt(rule, at)) return err('PRICING_RULE_NOT_EFFECTIVE')
+      if (!isRuleEffectiveOnRange(rule, session.startTime, options.endTime)) return err('PRICING_RULE_NOT_EFFECTIVE')
       const snapshot = toPricingSnapshot(rule)
       pendingAssignments.push({
         groupId: index === 0 ? (existingGroup?.id ?? null) : null,
@@ -345,6 +420,7 @@ export function planSelection(
         groupId: index === 0 ? existingGroup?.id : undefined,
         playerCount: input.playerCount,
         snapshot,
+        ruleRef: ruleRef(rule),
       })
     }
 
@@ -363,9 +439,12 @@ export function planSelection(
     playersToBill = allIds
       .map((id) => byId.get(id))
       .filter((player): player is QuotePlayer => !!player)
-    // groupRuleMap theo snapshot của chính pendingGroups (index-aligned với nhóm).
+    // groupRuleMap theo ruleRef của chính pendingGroups (index-aligned với nhóm).
     groupRuleMap = new Map(
-      pendingGroups.map((pending, index) => [index, ruleRefFromSnapshot(pending.snapshot)])
+      pendingGroups.map((pending, index) => [
+        index,
+        pending.ruleRef ?? ruleRefFromSnapshot(pending.snapshot),
+      ])
     )
   } else if (selection.mode === 'playerSlice') {
     const selectedIds = selection.playerIds.filter((id) => {
@@ -399,9 +478,9 @@ export function planSelection(
           selection.groupPricingRuleIds?.[entry.group.id] ?? undefined
         const rule = ruleId ? rules.byId.get(ruleId) : rules.auto
         if (!rule) return err('PRICING_RULE_NOT_FOUND')
-        if (!isRuleEffectiveAt(rule, at)) return err('PRICING_RULE_NOT_EFFECTIVE')
+        if (!isRuleEffectiveOnRange(rule, session.startTime, options.endTime)) return err('PRICING_RULE_NOT_EFFECTIVE')
         const snapshot = toPricingSnapshot(rule)
-        groupRuleMap.set(index, ruleRefFromSnapshot(snapshot))
+        groupRuleMap.set(index, ruleRef(rule))
         pendingAssignments.push({
           groupId: entry.group.id,
           label: entry.group.label,
@@ -415,6 +494,7 @@ export function planSelection(
           groupId: entry.group.id,
           playerCount: entry.group.playerCount,
           snapshot,
+          ruleRef: ruleRef(rule),
         })
       }
     }
@@ -441,7 +521,7 @@ export function planSelection(
         ? rules.byId.get(options.pricingRuleId)
         : rules.auto
       if (!rule) return err('PRICING_RULE_NOT_FOUND')
-      if (!isRuleEffectiveAt(rule, at)) return err('PRICING_RULE_NOT_EFFECTIVE')
+      if (!isRuleEffectiveOnRange(rule, session.startTime, options.endTime)) return err('PRICING_RULE_NOT_EFFECTIVE')
       const snapshot = toPricingSnapshot(rule)
       const existingGroup = session.pricingGroups[0]
       pendingAssignments = [{
@@ -452,7 +532,12 @@ export function planSelection(
         snapshot,
         playerIds: [],
       }]
-      pendingGroups = [{ groupId: existingGroup?.id, playerCount: session.playerCount, snapshot }]
+      pendingGroups = [{
+        groupId: existingGroup?.id,
+        playerCount: session.playerCount,
+        snapshot,
+        ruleRef: ruleRef(rule),
+      }]
       targetGroupId = existingGroup?.id
       checkoutCount = Math.min(requestedCount ?? session.playerCount, session.playerCount)
       if (checkoutCount <= 0) return noPlayers()
@@ -526,6 +611,9 @@ export interface BasePricing {
   promotion: PromotionSnapshot | null
   ruleName: string
   membershipExpired?: boolean
+  /** Rule đã chọn (kèm lịch khung giờ) cho nhóm/phiên chưa có người chơi */
+  selectedRule?: RuleRef
+  segments?: PlayPricingSegment[]
 }
 
 export function resolveBasePricing(
@@ -566,82 +654,69 @@ export function resolveBasePricing(
     })
   }
 
-  let hourlyRate: number
-  let tiers: Array<{ minHours: number; ratePerHour: number }> = []
-  let ruleName = ''
+  let selectedRule: RuleRef | null = null
 
   if (plan.pendingGroups.length > 0) {
-    const snapshot = plan.pendingGroups[0].snapshot
-    hourlyRate = snapshot.ratePerHour
-    tiers = snapshot.tiers.map((tier) => ({
-      minHours: tier.minHours,
-      ratePerHour: tier.ratePerHour,
-    }))
-    ruleName = snapshot.name
+    const pending = plan.pendingGroups[0]
+    selectedRule = pending.ruleRef ?? ruleRefFromSnapshot(pending.snapshot)
   } else if (plan.targetGroupId) {
     const group = session.pricingGroups.find((candidate) => candidate.id === plan.targetGroupId)
     if (!group) return err('PRICING_GROUP_NOT_FOUND')
     const snapshot = asSnapshot(group.pricingSnapshot)
     if (snapshot) {
-      hourlyRate = snapshot.ratePerHour
-      tiers = snapshot.tiers.map((tier) => ({
-        minHours: tier.minHours,
-        ratePerHour: tier.ratePerHour,
-      }))
-      ruleName = snapshot.name
+      selectedRule = ruleRefFromSnapshot(snapshot)
     } else {
-      hourlyRate = Number(group.hourlyRate)
+      selectedRule = ruleRefFromBase({
+        hourlyRate: Number(group.hourlyRate),
+        tiers: [],
+        ruleName: '',
+      })
     }
   } else if (plan.baseRule) {
-    hourlyRate = plan.baseRule.hourlyRate
-    tiers = plan.baseRule.tiers
-    ruleName = plan.baseRule.ruleName
+    selectedRule = plan.baseRule
   } else {
     const snapshot = asSnapshot(session.pricingRuleSnapshot)
     const explicit = options.pricingRuleId
       ? rules.byId.get(options.pricingRuleId)
       : undefined
     if (snapshot) {
-      hourlyRate = snapshot.ratePerHour
-      tiers = snapshot.tiers.map((tier) => ({
-        minHours: tier.minHours,
-        ratePerHour: tier.ratePerHour,
-      }))
-      ruleName = snapshot.name
+      selectedRule = ruleRefFromSnapshot(snapshot)
     } else if (explicit) {
-      hourlyRate = Number(explicit.ratePerHour)
-      tiers = explicit.tiers.map((tier) => ({
-        minHours: tier.minHours,
-        ratePerHour: Number(tier.ratePerHour),
-      }))
-      ruleName = explicit.name
+      selectedRule = ruleRef(explicit)
     } else if (rules.auto) {
-      hourlyRate = Number(rules.auto.ratePerHour)
-      tiers = rules.auto.tiers.map((tier) => ({
-        minHours: tier.minHours,
-        ratePerHour: Number(tier.ratePerHour),
-      }))
-      ruleName = rules.auto.name
+      selectedRule = ruleRef(rules.auto)
     } else {
-      hourlyRate = Number(session.hourlyRate)
+      const hourlyRate = Number(session.hourlyRate)
       if (!hourlyRate) return err('PRICING_RULE_NOT_FOUND')
+      selectedRule = ruleRefFromBase({ hourlyRate, tiers: [], ruleName: '' })
     }
   }
 
-  const subtotal = calculateTieredSubtotal(hourlyRate, tiers, totalHours)
-  const promotionDiscount = promotion
-    ? calculatePromotionDiscount({ totalHours, subtotal, promotion })
-    : 0
+  if (!selectedRule) return err('PRICING_RULE_NOT_FOUND')
+
+  const segmented = calculateSegmentedPlayerPrice({
+    startTime: session.startTime,
+    endTime: options.endTime,
+    pausedSeconds: plan.pausedSeconds,
+    selectedRule,
+    candidateRules: rules.candidates,
+    promotion: promotion as SegmentPromotion | null,
+  })
+  if (!segmented.ok) return segmented
+
+  const value = segmented.value
   return ok({
-    hourlyRate,
-    tiers,
-    totalHours,
-    subtotal,
-    promotionDiscount,
-    grandTotal: Math.max(0, subtotal - promotionDiscount),
+    hourlyRate: selectedRule.hourlyRate,
+    tiers: selectedRule.tiers,
+    totalHours: value.totalHours,
+    subtotal: value.subtotal,
+    promotionDiscount: value.promotionDiscount,
+    grandTotal: value.grandTotal,
     isMemberSession: false,
     promotion,
-    ruleName,
+    ruleName: selectedRule.ruleName,
+    selectedRule,
+    segments: value.segments,
   })
 }
 
@@ -658,6 +733,7 @@ export interface AggregatedPricing {
   promotion: PromotionSnapshot | null
   ruleName?: string
   playerPricing?: NonNullable<PlayTimeQuote['playerPricing']>
+  pricingError?: DomainError
 }
 
 export function aggregatePlayerPricing(
@@ -666,7 +742,8 @@ export function aggregatePlayerPricing(
   options: CheckoutQuoteOptions,
   promotion: PromotionSnapshot | null,
   base: BasePricing,
-  pauseRef: Date
+  pauseRef: Date,
+  candidateRules: SegmentPricingRule[] = []
 ): AggregatedPricing {
   if (plan.playersToBill.length === 0) {
     return {
@@ -683,6 +760,13 @@ export function aggregatePlayerPricing(
     }
   }
 
+  let pricingError: DomainError | undefined
+  const fallbackBaseRule = base.selectedRule ?? ruleRefFromBase({
+    hourlyRate: base.hourlyRate,
+    tiers: base.tiers,
+    ruleName: base.ruleName,
+  })
+
   const results = plan.playersToBill.map((player) => {
     const groupIndex = plan.playerGroupIndex.get(player.id)
     const groupRule = groupIndex !== undefined ? plan.groupRuleMap?.get(groupIndex) : undefined
@@ -692,18 +776,46 @@ export function aggregatePlayerPricing(
       pauseRef,
       plan.checkoutCount
     )
-    const result = calculatePlayerPrice({
+    const selectedRule: SegmentPricingRule = groupRule ?? fallbackBaseRule
+    const outcome = calculateSegmentedPlayerPrice({
       startTime: session.startTime,
       endTime: options.endTime,
       pausedSeconds,
-      hourlyRate: groupRule?.hourlyRate ?? base.hourlyRate,
-      tiers: groupRule?.tiers ?? base.tiers,
-      promotion,
+      selectedRule,
+      candidateRules,
+      promotion: promotion as SegmentPromotion | null,
     })
+
+    if (!outcome.ok) {
+      if (!pricingError) pricingError = outcome.error
+      return {
+        player,
+        result: {
+          totalHours: calcHours(session.startTime, options.endTime, pausedSeconds),
+          subtotal: 0,
+          promotionDiscount: 0,
+          grandTotal: 0,
+          pausedSeconds,
+          segments: [] as PlayPricingSegment[],
+          pricingRuleName: selectedRule.ruleName,
+        },
+        ruleName: selectedRule.ruleName,
+      }
+    }
+
+    const value = outcome.value
     return {
       player,
-      result,
-      ruleName: groupRule?.ruleName ?? base.ruleName,
+      result: {
+        totalHours: value.totalHours,
+        subtotal: value.subtotal,
+        promotionDiscount: value.promotionDiscount,
+        grandTotal: value.grandTotal,
+        pausedSeconds: value.pausedSeconds,
+        segments: value.segments,
+        pricingRuleName: value.pricingRuleName,
+      },
+      ruleName: value.pricingRuleName || selectedRule.ruleName,
     }
   })
 
@@ -717,6 +829,7 @@ export function aggregatePlayerPricing(
     isMemberSession: base.isMemberSession,
     promotion,
     ruleName: base.ruleName,
+    pricingError,
     playerPricing: results.map(({ player, result, ruleName }) => ({
       id: player.id,
       name: player.name ?? '',
@@ -725,6 +838,7 @@ export function aggregatePlayerPricing(
       discountAmount: result.promotionDiscount,
       total: result.grandTotal,
       pricingRuleName: ruleName,
+      segments: result.segments,
     })),
   }
 }
@@ -738,7 +852,15 @@ export interface PricedPlayerRow {
   totalPausedSeconds: number
   hourlyRate: number
   tiers: Array<{ minHours: number; ratePerHour: number }>
+  ruleId?: string
   ruleName?: string
+  hourFrom?: number
+  hourTo?: number | null
+  daysOfWeek?: number[]
+  dayType?: DayType | null
+  effectiveFrom?: Date | string | null
+  effectiveTo?: Date | string | null
+  createdAt?: Date | string | null
 }
 
 export interface PricedPlayersResult {
@@ -751,15 +873,18 @@ export interface PricedPlayersResult {
 
 /**
  * Cộng tiền giờ chơi cho danh sách người chơi đã biết rule — dùng chung cho
- * quote server và precalc client. Trả null khi không có người chơi.
+ * quote server và precalc client. Trả null khi không có người chơi hoặc thiếu
+ * bảng giá cho một đoạn (caller fallback về quote server).
  */
 export function pricePlayers(input: {
   startTime: Date
   endTime: Date
   players: PricedPlayerRow[]
-  promotion: PromotionSnapshot | null
+  promotion: PromotionSnapshot | SegmentPromotion | null
   /** Fallback session-level cho phiên 1 người cũ chưa đồng bộ pause xuống player */
   sessionPause?: { pausedAt: Date | null; totalPausedSeconds: number }
+  /** Danh sách bảng giá ứng viên để fallback ngoài khung giờ của rule đã chọn */
+  candidateRules?: SegmentPricingRule[]
 }): PricedPlayersResult | null {
   if (input.players.length === 0) return null
 
@@ -775,14 +900,30 @@ export function pricePlayers(input: {
       input.players.length === 1 && ownPausedSeconds === 0 && input.sessionPause
         ? sessionPauseSeconds(input.sessionPause, input.endTime)
         : ownPausedSeconds
-    const result = calculatePlayerPrice({
+    const selectedRule: SegmentPricingRule = {
+      ruleId: player.ruleId ?? 'legacy-rule',
+      ruleName: player.ruleName ?? '',
+      hourlyRate: player.hourlyRate,
+      tiers: player.tiers,
+      hourFrom: player.hourFrom,
+      hourTo: player.hourTo,
+      daysOfWeek: player.daysOfWeek,
+      dayType: player.dayType,
+      effectiveFrom: player.effectiveFrom,
+      effectiveTo: player.effectiveTo,
+      createdAt: player.createdAt,
+    }
+    const outcome = calculateSegmentedPlayerPrice({
       startTime: input.startTime,
       endTime: input.endTime,
       pausedSeconds,
-      hourlyRate: player.hourlyRate,
-      tiers: player.tiers,
+      selectedRule,
+      candidateRules: input.candidateRules ?? [],
       promotion: input.promotion,
     })
+    if (!outcome.ok) return null
+
+    const result = outcome.value
     totalHours += result.totalHours
     subtotal += result.subtotal
     discountAmount += result.promotionDiscount
@@ -794,7 +935,8 @@ export function pricePlayers(input: {
       subtotal: result.subtotal,
       discountAmount: result.promotionDiscount,
       total: result.grandTotal,
-      pricingRuleName: player.ruleName,
+      pricingRuleName: result.pricingRuleName || player.ruleName,
+      segments: result.segments,
     })
   }
 
@@ -857,5 +999,12 @@ export function ruleLookup(
   rules: QuoteRule[],
   auto: QuoteRule | null
 ): ResolvedRules {
-  return { byId: new Map(rules.map((rule) => [rule.id, rule])), auto }
+  const unique = new Map<string, QuoteRule>()
+  for (const rule of rules) unique.set(rule.id, rule)
+  if (auto && !unique.has(auto.id)) unique.set(auto.id, auto)
+  return {
+    byId: new Map(unique),
+    auto,
+    candidates: [...unique.values()].map(ruleRef),
+  }
 }

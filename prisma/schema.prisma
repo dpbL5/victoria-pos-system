@@ -191,6 +191,7 @@ model Customer {
 
   sessions    Session[]
   memberships Membership[]
+  holds       MembershipHold[]
   invoices    Invoice[]
   payments    Payment[]
   bookings    Booking[]
@@ -420,15 +421,47 @@ model Membership {
   startsAt   DateTime         @map("starts_at")
   expiresAt  DateTime         @map("expires_at")
   status     MembershipStatus @default(ACTIVE)
+  /// Dịch vụ locker gắn theo kỳ hạn (tối đa 1 tủ/hội viên/kỳ); hết kỳ tự nhả tủ
+  hasLocker  Boolean          @default(false) @map("has_locker")
   createdAt  DateTime         @default(now()) @map("created_at")
   updatedAt  DateTime         @updatedAt @map("updated_at")
 
   sessions Session[]
   payments Payment[]
+  hold     MembershipHold?
 
   @@index([customerId, startsAt, expiresAt])
   @@index([status])
+  @@index([hasLocker, status, expiresAt])
   @@map("memberships")
+}
+
+/// Bảo lưu hội viên — tối đa 1 lần/kỳ hạn (unique membershipId).
+/// Trạng thái derive bằng ngày: đang bảo lưu (cancelledAt null & resumeAt > now),
+/// đã kết thúc tự động (resumeAt <= now), huỷ sớm (cancelledAt != null).
+model MembershipHold {
+  id                 String     @id @default(uuid())
+  membershipId       String     @unique @map("membership_id")
+  membership         Membership @relation(fields: [membershipId], references: [id])
+  customerId         String     @map("customer_id")
+  customer           Customer   @relation(fields: [customerId], references: [id])
+  months             Int
+  feePerMonth        Decimal    @map("fee_per_month") @db.Decimal(12, 0)
+  totalFee           Decimal    @map("total_fee") @db.Decimal(12, 0)
+  startedAt          DateTime   @map("started_at")
+  resumeAt           DateTime   @map("resume_at")
+  originalExpiresAt  DateTime   @map("original_expires_at")
+  extendedExpiresAt  DateTime   @map("extended_expires_at")
+  cancelledAt        DateTime?  @map("cancelled_at")
+  cancelledBy        String?    @map("cancelled_by")
+  cancelledExpiresAt DateTime?  @map("cancelled_expires_at")
+  invoiceId          String?    @map("invoice_id")
+  notes              String?    @db.Text
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
+
+  @@index([customerId])
+  @@map("membership_holds")
 }
 
 model Shift {
@@ -672,7 +705,8 @@ model ActivityLog {
   user       User     @relation(fields: [userId], references: [id])
   action     String   @db.VarChar(100)
   entityType String   @map("entity_type") @db.VarChar(50)
-  entityId   String   @map("entity_id") @db.Uuid
+  /// Chuỗi định danh bất kỳ (UUID hoặc key cài đặt dạng chữ như PARKING_FEE_UNIT_PRICE)
+  entityId   String   @map("entity_id")
   details    Json?    @db.JsonB
   createdAt  DateTime @default(now()) @map("created_at")
 

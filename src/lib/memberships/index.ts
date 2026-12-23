@@ -4,9 +4,30 @@ export {
   findActiveMembership,
   findLatestMembership,
   calculateRenewalPeriod,
+  isHoldActive,
+  getHoldState,
+  calculateHoldPeriod,
+  countElapsedHoldMonths,
+  calculateEarlyCancelExpiresAt,
+  calculateLockerFee,
+  HOLD_MIN_MONTHS,
+  HOLD_MAX_MONTHS,
 } from './helpers'
+export type { MembershipHoldLike, MembershipHoldState } from './helpers'
 export { registerMember, mapRegisterMemberError } from './use-cases/register-member'
 export { renewMembership, mapRenewMembershipError } from './use-cases/renew-membership'
+export {
+  holdMembership,
+  cancelMembershipHold,
+  mapHoldMembershipError,
+  mapCancelHoldError,
+} from './use-cases/hold-membership'
+export type {
+  HoldMembershipInput,
+  HoldMembershipResult,
+  CancelMembershipHoldInput,
+  CancelMembershipHoldResult,
+} from './use-cases/hold-membership'
 export { deleteMember, runDeleteMemberTx, mapDeleteMemberError } from './use-cases/delete-member'
 export { updateCustomer, mapUpdateCustomerError } from './use-cases/update-customer'
 export {
@@ -46,6 +67,9 @@ export type {
   MembershipPlanRepository,
   CustomerRepository,
   MembershipWithPlan,
+  MembershipWithPlanAndHold,
+  MembershipHoldRecord,
+  LockerHolderRow,
   PlanRecord,
   CustomerRecord,
   CustomerListRow,

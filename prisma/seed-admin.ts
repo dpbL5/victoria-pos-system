@@ -7,7 +7,7 @@
  * Chạy: npm run seed:admin
  * Biến môi trường:
  *   ADMIN_USERNAME  (mặc định: admin)
- *   ADMIN_PASSWORD  (mặc định: admin123)
+ *   ADMIN_PASSWORD  (mặc định: superuser@victoria2026)
  *   ADMIN_FULL_NAME (mặc định: Quản trị viên)
  */
 import 'dotenv/config'

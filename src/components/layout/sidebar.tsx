@@ -12,6 +12,7 @@ import {
   Clock,
   GraduationCap,
   History,
+  Lock,
   Package,
   School,
   Settings,
@@ -26,7 +27,7 @@ import {
 } from "lucide-react";
 import { useCallback } from "react";
 import { Logo } from "@/components/ui/logo";
-import { moduleAccessible } from "@/lib/shared/permissions";
+import { hasAccess, moduleAccessible } from "@/lib/shared/permissions";
 
 interface MenuItem {
   href: string;
@@ -34,6 +35,8 @@ interface MenuItem {
   Icon: LucideIcon;
   /** Nhóm quyền điều khiển việc hiện item — user cần quyền trong ÍT NHẤT MỘT nhóm */
   groups?: string[];
+  /** Nếu có, cần ít nhất một quyền cụ thể này (ưu tiên hơn groups) */
+  requiredPermissions?: string[];
   /** Mọi user đều thấy (tab Thêm) */
   alwaysVisible?: boolean;
 }
@@ -54,6 +57,7 @@ export const menuGroups: MenuGroup[] = [
         label: "Ca làm",
         Icon: Clock,
         groups: ["shifts"],
+        requiredPermissions: ["shifts.view"],
       },
       {
         href: "/cashflow",
@@ -67,6 +71,7 @@ export const menuGroups: MenuGroup[] = [
     label: "Khách hàng",
     items: [
       { href: "/customers", label: "Hội viên", Icon: ShieldCheck, groups: ["customers", "memberships"] },
+      { href: "/lockers", label: "Locker", Icon: Lock, groups: ["lockers"] },
     ],
   },
   {
@@ -125,7 +130,11 @@ export function getVisibleMenuGroups(
       items: group.items.filter(
         (item) =>
           item.alwaysVisible ||
-          (item.groups ? item.groups.some((g) => moduleAccessible(perms, g, roleKey)) : false),
+          (item.requiredPermissions
+            ? hasAccess(perms, roleKey, ...item.requiredPermissions)
+            : item.groups
+              ? item.groups.some((g) => moduleAccessible(perms, g, roleKey))
+              : false),
       ),
     }))
     .filter((group) => group.items.length > 0);

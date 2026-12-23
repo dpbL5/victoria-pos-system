@@ -15,8 +15,8 @@ export interface FindOverlappingPromotionsInput {
 export type PromotionRuleRow = Prisma.PromotionRuleGetPayload<object>
 
 export interface PromotionRepository {
-  /** Các promotion đang hiệu lực — snapshot cho checkout */
-  findAvailable(at: Date): Promise<PromotionSnapshot[]>
+  /** Các promotion đang hiệu lực — trả rule đầy đủ kèm khung giờ/ngày hiệu lực */
+  findAvailable(at: Date): Promise<PromotionRuleRow[]>
   /** Promotion hiệu lực theo ID (dùng để pre-check khi chọn promotion) */
   findAvailableById(id: string, at: Date): Promise<PromotionSnapshot | null>
   /** Promotion ACTIVE trùng giờ/ngày/ngày hiệu lực (trừ excludeId) */

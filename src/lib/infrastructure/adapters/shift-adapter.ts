@@ -221,5 +221,15 @@ export function createShiftRepository(store: ShiftAdapterStore): ShiftRepository
         cashDifference: Number(updated.cashDifference),
       }
     },
+
+    async updateReconciliation(shiftId, data) {
+      await store.shift.update({
+        where: { id: shiftId },
+        data: {
+          expectedCash: data.expectedCash,
+          cashDifference: data.cashDifference,
+        },
+      })
+    },
   }
 }

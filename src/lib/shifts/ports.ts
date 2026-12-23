@@ -12,6 +12,9 @@ export interface ShiftForClose {
   status: string
   staffId: string
   participants: Array<{ staffId: string }>
+  closingCash: unknown
+  expectedCash: unknown
+  cashDifference: unknown
 }
 
 export interface CloseShiftData {
@@ -62,6 +65,8 @@ export interface ShiftRepository {
   findByIdExport(shiftId: string): Promise<{ id: string; status: string; openedAt: Date } | null>
   /** Điều chỉnh cashDifference (chỉ ca CLOSED) — PATCH /api/reports/shifts/[id] */
   adjustCashDifference(shiftId: string, data: { cashDifference: number; notes?: string }): Promise<{ id: string; cashDifference: number; notes: string | null; updatedAt: Date }>
+  /** Tính lại đối soát ca CLOSED sau khi sửa/hủy hóa đơn — giữ nguyên closingCash */
+  updateReconciliation(shiftId: string, data: { expectedCash: number; cashDifference: number }): Promise<void>
 }
 
 /** Dòng ca trong danh sách — GET /api/shifts (groupByDay + list) */

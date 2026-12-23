@@ -3,7 +3,7 @@ import type { Prisma } from '@/generated/prisma/client'
 
 export type ShiftStore = Pick<Prisma.TransactionClient, 'shift' | 'shiftParticipant' | 'shiftTool'>
 export type PaymentStore = Pick<Prisma.TransactionClient, 'payment'>
-export type MembershipStore = Pick<Prisma.TransactionClient, 'membership' | 'membershipPlan'>
+export type MembershipStore = Pick<Prisma.TransactionClient, 'membership' | 'membershipPlan' | 'membershipHold'>
 export type CustomerStore = Pick<Prisma.TransactionClient, 'customer'>
 export type BillingStore = Pick<Prisma.TransactionClient, 'invoice' | 'invoiceItem' | 'payment' | 'stockMovement'>
 export type SessionStore = Pick<Prisma.TransactionClient, 'session' | 'sessionPricingGroup' | 'sessionPlayer' | 'sessionSellItem' | 'invoice'>

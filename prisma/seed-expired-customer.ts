@@ -6,7 +6,6 @@
  */
 import 'dotenv/config'
 import { prisma } from '@/lib/infrastructure/prisma'
-import bcrypt from 'bcryptjs'
 
 if (!process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL chưa được cấu hình trong .env')

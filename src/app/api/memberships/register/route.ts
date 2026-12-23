@@ -40,6 +40,7 @@ export async function POST(request: NextRequest) {
       paymentMethod: parsed.data.paymentMethod,
       paidAt,
       notes: parsed.data.notes,
+      locker: parsed.data.locker,
     })
 
     return resultToResponse(result, mapRegisterMemberError, 201)
@@ -47,6 +48,9 @@ export async function POST(request: NextRequest) {
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if ((error as { code?: string }).code === 'P2034') {
+      return apiError({ code: 'CONFLICT', message: 'Dữ liệu vừa thay đổi. Hãy tải lại và thử lại', status: 409 })
+    }
     console.error('POST /api/memberships/register error:', error)
     return apiError({ code: 'SERVER_ERROR', message: 'Lỗi máy chủ', status: 500 })
   }

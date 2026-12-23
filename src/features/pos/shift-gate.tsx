@@ -20,6 +20,7 @@ export function ShiftGate({
   submitting,
   onOpen,
   canOpen = true,
+  canJoin = true,
 }: {
   /** Giờ mở của ca quầy đang mở sẵn mà người dùng có thể tham gia */
   openShiftAt?: string | null
@@ -27,8 +28,11 @@ export function ShiftGate({
   onOpen: () => void
   /** Role thiếu quyền shifts.open — ẩn nút thay vì render control bị API chặn */
   canOpen?: boolean
+  /** Role thiếu quyền shifts.join — ẩn nút tham gia ca đang mở */
+  canJoin?: boolean
 }) {
   const joinClock = openShiftAt ? formatClock(openShiftAt) : null
+  const canAct = joinClock ? canJoin : canOpen
 
   return (
     <section
@@ -48,7 +52,7 @@ export function ShiftGate({
         {joinClock ? `Có ca quầy đang mở lúc ${joinClock}` : 'Chưa mở ca'}
       </h2>
 
-      {canOpen ? (
+      {canAct ? (
         <Button
           variant="contrast"
           size="lg"
@@ -61,7 +65,9 @@ export function ShiftGate({
         </Button>
       ) : (
         <p className="mt-5 max-w-xs text-sm text-text-tertiary">
-          Bạn không có quyền mở ca. Vui lòng liên hệ quản trị viên để được cấp quyền hoặc vào ca giúp.
+          {joinClock
+            ? 'Bạn không có quyền tham gia ca đang mở. Vui lòng liên hệ quản trị viên để được cấp quyền.'
+            : 'Bạn không có quyền mở ca. Vui lòng liên hệ quản trị viên để được cấp quyền hoặc vào ca giúp.'}
         </p>
       )}
     </section>

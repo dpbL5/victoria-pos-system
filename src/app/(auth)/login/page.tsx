@@ -97,10 +97,6 @@ export default function LoginPage() {
             {loading ? 'Đang đăng nhập...' : 'Đăng nhập'}
           </Button>
         </form>
-
-        {/* <p className="mt-6 text-center text-xs text-zinc-500">
-          Admin: admin / admin123 | Staff: staff / staff123
-        </p> */}
       </div>
     </div>
   );

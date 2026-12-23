@@ -31,6 +31,7 @@ export function createBillingRepository(store: BillingAdapterStore): BillingRepo
               id: true,
               type: true,
               productId: true,
+              quantity: true,
               metadata: true,
               total: true,
               stockMovements: {
@@ -56,6 +57,7 @@ export function createBillingRepository(store: BillingAdapterStore): BillingRepo
           .filter((id): id is string => id !== null),
         items: invoice.items.map((item) => ({
           ...item,
+          quantity: Number(item.quantity),
           total: Number(item.total),
           metadata: item.metadata,
           stockMovements: item.stockMovements,
@@ -76,6 +78,7 @@ export function createBillingRepository(store: BillingAdapterStore): BillingRepo
               id: true,
               type: true,
               productId: true,
+              quantity: true,
               metadata: true,
               stockMovements: {
                 where: { type: 'SALE' },
@@ -89,6 +92,7 @@ export function createBillingRepository(store: BillingAdapterStore): BillingRepo
         .flatMap((d) => d.items)
         .map((item) => ({
           ...item,
+          quantity: Number(item.quantity),
           metadata: item.metadata,
           stockMovements: item.stockMovements,
         }))

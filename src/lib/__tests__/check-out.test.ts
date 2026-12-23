@@ -21,9 +21,13 @@ function makeSession(): SessionWithPlayers {
     shiftId: 'shift-1',
     startTime: new Date('2026-08-07T10:00:00Z'),
     endTime: null,
+    pausedAt: null,
+    totalPausedSeconds: 0,
     status: 'ACTIVE',
     playerCount: 2,
     hourlyRate: 50000,
+    pricingRuleSnapshot: null,
+    booking: null,
     customer: { id: 'cust-1', fullName: 'Khách A', type: 'WALK_IN' },
     membership: null,
     pricingGroups: [
@@ -76,7 +80,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       countPaidBySession: vi.fn(async () => 0),
     },
     audit: { append: vi.fn(async () => {}), findMany: vi.fn() },
-    membership: { findLatest: vi.fn(), findActive: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn() },
+    membership: { findLatest: vi.fn(), findActive: vi.fn(), findById: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn(), updateExpiresAt: vi.fn(), findActiveHold: vi.fn(async () => null), findHoldByMembership: vi.fn(), findHoldById: vi.fn(), createHold: vi.fn(), cancelHold: vi.fn(), setHoldInvoice: vi.fn(), reverseHoldOnVoid: vi.fn(), shiftFutureMemberships: vi.fn(), countLockerHolders: vi.fn(), listLockerHolders: vi.fn() },
     membershipPlan: { findById: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), countUsage: vi.fn(), delete: vi.fn() },
     customer: { findById: vi.fn(), findByIdIncludingDeleted: vi.fn(), findByIdWithCount: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn(), softDelete: vi.fn(), addSpend: vi.fn(), recordPlay: vi.fn(), findByPhone: vi.fn(), countWalkInsBetween: vi.fn() },
     shift: {
@@ -97,6 +101,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       findManyWithCount: vi.fn(),
       findByIdExport: vi.fn(),
       adjustCashDifference: vi.fn(),
+      updateReconciliation: vi.fn(),
     },
     pricing: {
       findApplicableRule: vi.fn(),
@@ -135,6 +140,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       updatePricingGroup: vi.fn(),
       update: vi.fn(async () => {}),
       decrementGroupRemaining: vi.fn(async () => ({ remainingCount: 0 })),
+      incrementGroupRemaining: vi.fn(async () => ({ remainingCount: 0 })),
       sumRemainingPlayers: vi.fn(async () => 0),
       findByIdWithPlayers: vi.fn(),
       findPlayersForPause: vi.fn(),
@@ -145,6 +151,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       renamePlayer: vi.fn(),
       movePlayersToGroup: vi.fn(async () => {}),
       markPlayersCheckedOut: vi.fn(async () => {}),
+      clearPlayersCheckedOut: vi.fn(async () => {}),
     },
     product: {
       findManyByIds: vi.fn(async (ids: string[]) => ids.map((id) => ({
@@ -370,7 +377,7 @@ describe('runCheckOutTx', () => {
     const repos = makeRepositories({
       promotions: {
         ...makeRepositories().promotions,
-        findAvailableById: vi.fn(async () => null),
+        findById: vi.fn(async () => null),
       },
     })
     const state = makeState()
@@ -411,6 +418,7 @@ describe('runCheckOutTx', () => {
       description: 'Giờ chơi (Nhóm 1: 1 người × 50kđ)',
     })
     expect(productCall![0]).toMatchObject({ productId: 'prod-1', quantity: 2, total: 30000 })
+    expect(playTimeCall![0].metadata.customerPlay).toEqual({ hours: 2, spent: 130000 })
 
     // Trừ kho + ghi movement
     expect(repos.product.decrementStockIfAvailable).toHaveBeenCalledWith('prod-1', 2)
@@ -1294,7 +1302,7 @@ describe('runCheckOutTx', () => {
     ctx.playersToBill = group2Players
     ctx.playersToBillByGroup = [['player-2']]
     ctx.earlyCollectionGroupIds = ['group-2']
-    ctx.groupRuleMap = new Map([[0, { hourlyRate: 80000, tiers: [], ruleName: 'Giờ tối' }]])
+    ctx.groupRuleMap = new Map([[0, { ruleId: 'rule-2', hourlyRate: 80000, tiers: [], ruleName: 'Giờ tối' }]])
     const state = makeState()
     state.finalPricing = { ...pricing, tiers: [], hourlyRate: 50000, totalHours: 1, subtotal: 50000, grandTotal: 50000 }
 

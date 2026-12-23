@@ -127,10 +127,10 @@
   - **Thu trước KHÔNG chốt bảng giá cho cả nhóm** (`preserveCounts`): nhóm còn người chưa thu thì tx không `updatePricingGroup` — bảng giá chỉ áp cho người được thu lần này; phần người còn lại chọn lại bảng giá theo giờ thu ở lần sau, không bị khoá theo lần thu trước. Chỉ lần thu hết người của nhóm mới ghi snapshot + counts vào nhóm.
   - ⚠️ **Không dùng điều kiện session-wide** (`every(...)`) ở đây. Bản cũ dùng `session.pricingGroups.every(...)`: nhóm đầu thu xong là `every` sai → cả phiên rơi vào nhánh "đã gán giá" → nhóm còn chơi bị **khoá cứng** (UI ẩn ô chọn bảng giá) và server trả `PRICING_RULE_NOT_FOUND`. Lỗi này nằm ở cả 3 tầng: `checkout-drawer.tsx` (`needsPricing`/`locked`), `check-out.ts` (`isFreshPricing` vs `hasUnpricedGroups`) và `checkout-preview/route.ts`.
   - Payload thu trước: `playerIds` (chọn người) + `groupPricingRuleIds` (bảng giá cho từng nhóm CHƯA có giá, key = groupId). Nhóm đã có snapshot không gửi.
-  - `resolveRulesForUnpricedGroups` (check-out.ts): ưu tiên bảng giá riêng của nhóm → `pricingRuleId` của request → auto-resolve rule hiệu lực tại giờ thu. `getVN...` dùng chung `toPricingSnapshot`/`isRuleEffectiveAt` với `resolveCheckoutPricing`.
+  - `resolveRulesForUnpricedGroups` (check-out.ts): ưu tiên bảng giá riêng của nhóm → `pricingRuleId` của request → auto-resolve rule hiệu lực tại giờ thu. Bảng giá được chia đoạn theo khung giờ + thứ + ngày hiệu lực; rule nhóm chọn ưu tiên trong khung của nó, ngoài khung fallback sang rule hiệu lực khác (khung hẹp hơn thắng khi chồng lấn); tiers tính riêng từng đoạn; pause dồn về cuối. Không rule nào phủ một phần thời gian → `NO_APPLICABLE_PRICING_RULE`.
   - `resolveCheckoutPricing` (nhánh `groups`, chia nhóm tại checkout) **chỉ chạy cho phiên MỚI hoàn toàn** (`isFreshPricing`), giữ nguyên hành vi cũ.
-  - Lỗi: `PRICING_RULE_NOT_FOUND` / `PRICING_RULE_NOT_EFFECTIVE` / `GROUP_PLAYER_COUNT_MISMATCH`.
-- **Khuyến mãi**: chỉ cho tiền giờ vãng lai — chọn `promotionRuleId`, `findAvailableById`; hội viên chọn KM → `PROMOTION_NOT_APPLICABLE`; hết hạn → `PROMOTION_UNAVAILABLE`.
+  - Lỗi: `PRICING_RULE_NOT_FOUND` / `PRICING_RULE_NOT_EFFECTIVE` / `NO_APPLICABLE_PRICING_RULE` / `GROUP_PLAYER_COUNT_MISMATCH`.
+- **Khuyến mãi**: chỉ cho tiền giờ vãng lai — chọn `promotionRuleId`, load rule đầy đủ bằng `findById` (kèm lịch khung giờ/ngày hiệu lực) và chỉ giảm trên các đoạn nằm trong khung khuyến mại; hội viên chọn KM hoặc KM không phủ đoạn nào → `PROMOTION_NOT_APPLICABLE`; hết hạn → `PROMOTION_UNAVAILABLE`.
 - **Pause**: tổng giây paused tính theo từng player được thu (`playerPausedSeconds`, mốc `min(endTime, checkoutAt)`).
 
 ### Transaction `runCheckOutTx` (một `runInTransaction`, lỗi trong tx → `fail()` → rollback)
@@ -138,7 +138,7 @@
 1. `SHIFT_REQUIRED` (TOCTOU guard) → lấy `shiftId`.
 2. Persist bảng giá: `updatePricingGroup`/`createPricingGroup` (snapshot rule + tiers vào `pricingSnapshot`), `movePlayersToGroup` nếu chia nhóm.
 3. Re-validate membership trong tx (TOCTOU) → `MEMBERSHIP_EXPIRED_DURING_CHECKOUT`.
-4. Tính tiền per-player: `calculatePlayerPrice` (elapsed − pause, tiered + KM riêng từng người) → tổng; legacy không có player rows → tính 1 người × `checkoutCount`.
+4. Tính tiền per-player: `calculateSegmentedPlayerPrice` (chia đoạn theo khung giờ, tiers từng đoạn, khuyến mại chỉ trên đoạn khớp khung) → tổng; legacy không có player rows → tính 1 người × `checkoutCount`.
 5. `createPaidInvoice` (`generateInvoiceNo()`) + dòng `PLAY_TIME`:
    - `quantity` = tổng played hours, `discountAmount` = tiền KM, `total` = đã trừ KM — **không có dòng `DISCOUNT` riêng**; metadata chứa `promotion` snapshot (`toPromotionMetadata`), `pricingGroupId`, `groupLabel`, `pausedSeconds`, `playerPricing`, `checkedOutPlayers`.
    - Thu trước (thu số người < tổng người chưa thu): metadata thêm `earlyCollection.sequence` (số lần thu trước = `countPaidBySession + 1`) + notes `Thu trước lần N — M người`.
@@ -153,8 +153,10 @@
    - **`items` KHÔNG gửi (`undefined`) = hành vi cũ**: giữ nguyên mọi dòng bán kèm, chỉ cộng thêm hàng mới. Phân biệt `undefined` với `[]` là cố ý trong `session-validations.ts` — `[]` nghĩa là phiếu không còn dòng hàng nào.
 8. `createPayment` (sessionId, invoiceId, shiftId, staffId, `paymentMethod` CASH/TRANSFER/CARD, grandTotal).
 9. Thanh toán theo nhóm: `decrementGroupRemaining(pricingGroupId, checkoutCount)` + `markPlayersCheckedOut(playerIds)` (`checkedOutAt`) — cho checkout từng phần 1 nhóm người (`remainingCount`). Nếu `playerIds` chọn người từ nhiều nhóm, decrement từng nhóm theo số người đã thu (`playersToBillByGroup`).
-10. Checkout hết người (`totalRemaining <= 0`): `Session` → `COMPLETED` (endTime, status, totalHours, subtotal, discountAmount, totalAmount, promotion fields) + `customer.recordPlay(hours, spent)` + hủy các DRAFT còn lại (`cancelDraftInvoices`). Checkout một phần (`thu trước`): session vẫn `ACTIVE`, `playerCount` = số người còn lại.
+10. Checkout hết người (`totalRemaining <= 0`): `Session` → `COMPLETED` (endTime, status, totalHours, subtotal, discountAmount, totalAmount, promotion fields) + `customer.recordPlay(hours = tổng giờ chơi đã thu, spent = tổng sau giảm + cọc đã áp)` + hủy các DRAFT còn lại (`cancelDraftInvoices`). Metadata `PLAY_TIME` lưu `customerPlay { hours, spent }` để void đảo đúng. Checkout một phần (`thu trước`): session vẫn `ACTIVE`, `playerCount` = số người còn lại.
 11. Audit `SESSION_CHECK_OUT` (kèm invoiceId, paymentId, mergedDraftInvoices, assignedPricingRuleIds...).
+
+- **Void hoá đơn giờ chơi nhiều người**: `runVoidInvoice` trả người chơi trên hoá đơn về chưa thu (`checkedOutAt = null`), cộng lại `remainingCount` theo nhóm, mở lại phiên `COMPLETED → ACTIVE` (xoá totals/promotion, reset snapshot giá của nhóm còn người), hoàn kho dòng bán kèm không có `StockMovement` liên kết theo `quantity`, hoàn `Customer.totalHoursPlayed/totalSpent` theo `metadata.customerPlay`; ca `CLOSED` được tính lại đối soát.
 
 - Models: `Invoice`, `InvoiceItem` (PLAY_TIME/PRODUCT/SERVICE/SURCHARGE), `Payment`, `Session`, `SessionPricingGroup`, `SessionPlayer`, `Product`, `StockMovement`, `AppSetting`, `ActivityLog`.
 - Feature: `checkout-drawer.tsx` — gọi `checkout-preview` (groups/pricingGroupId/playerCount hoặc `playerIds` + `groupPricingRuleIds`, `promotionRuleId`, `parkingVehicleCount`), hiển thị quote + breakdown giá từng người chơi (`playerPricing`) rồi POST checkout. UI hỗ trợ thu trước: chọn nhóm giá (hiện `remainingCount`/`playerCount`), stepper số người thu, hoặc checkbox chọn từng người chơi (bỏ chọn 1 người → thu trước phần còn lại). **Nhóm đã chốt giá thì khoá (chỉ hiện tên bảng giá); nhóm còn chơi chưa có giá vẫn hiện ô chọn bảng giá** — xem mục "Gán bảng giá khi cần" ở Bước 4; `active-session-card.tsx` (nút mở drawer), `invoice-detail-content.tsx` (xem hoá đơn đã tạo). Hoá đơn đã thanh toán chỉ hủy qua `voidInvoice` (`src/lib/invoicing/use-cases/void-invoice.ts`, ADR-004) — không xoá cứng.

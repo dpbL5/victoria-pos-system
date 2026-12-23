@@ -274,12 +274,13 @@ export function TodayShiftScreen() {
   const canConfirmBooking = canOperate && hasAccess(authPerms, authRoleKey, 'bookings.confirm')
   const canCancelBooking = canOperate && hasAccess(authPerms, authRoleKey, 'bookings.cancel')
   const canOpenShift = hasAccess(authPerms, authRoleKey, 'shifts.open')
+  const canJoinShift = hasAccess(authPerms, authRoleKey, 'shifts.join')
   const canCloseShift = hasAccess(authPerms, authRoleKey, 'shifts.close')
   const canCountTools = hasAccess(authPerms, authRoleKey, 'tools.count')
   // Ca để hiển thị ở dải ca: ca của mình, hoặc ca quầy đang mở của người khác
   // (chế độ giám sát) — để quản lý biết mình đang xem ca nào và vào được ca đó.
   const boardShift = shift ?? openOperationalShift
-  const canJoinBoardShift = !!boardShift && boardShift.status === 'OPEN' && !!authUserId
+  const canJoinBoardShift = canJoinShift && !!boardShift && boardShift.status === 'OPEN' && !!authUserId
     && !boardShift.participants?.some((participant) => (
       !participant.leftAt && participant.staff.id === authUserId
     ))
@@ -666,6 +667,7 @@ export function TodayShiftScreen() {
               submitting={submitting}
               onOpen={() => setOpenShiftDialog(true)}
               canOpen={canOpenShift}
+              canJoin={canJoinShift}
             />
             {bookingsLinkRow}
           </>
@@ -694,6 +696,7 @@ export function TodayShiftScreen() {
                 }}
                 onCountTools={canCountTools ? () => setCountToolsDialog(true) : undefined}
                 hasCounted={hasCountedTools}
+                canOpen={canOpenShift}
                 canJoin={canJoinBoardShift}
                 onJoin={() => void handleOpenShift()}
                 submitting={submitting}

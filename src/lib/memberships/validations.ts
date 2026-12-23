@@ -20,6 +20,8 @@ export const renewMembershipSchema = z.object({
   paymentMethod: z.enum(['CASH', 'TRANSFER', 'CARD']),
   paidAt: z.string().datetime().optional(),
   notes: z.string().max(500).optional(),
+  /** Thuê locker (1 tủ) kèm kỳ hạn — phí = số tháng gói × phí locker/tháng */
+  locker: z.boolean().optional().default(false),
 })
 
 export const registerMemberSchema = z.object({
@@ -33,12 +35,25 @@ export const registerMemberSchema = z.object({
   paymentMethod: z.enum(['CASH', 'TRANSFER', 'CARD']),
   paidAt: z.string().datetime().optional(),
   notes: z.string().max(500).optional(),
+  /** Thuê locker (1 tủ) kèm kỳ hạn — phí = số tháng gói × phí locker/tháng */
+  locker: z.boolean().optional().default(false),
+})
+
+export const holdMembershipSchema = z.object({
+  months: z
+    .number()
+    .int('Thời gian bảo lưu phải là số tháng nguyên')
+    .min(1, 'Thời gian bảo lưu tối thiểu 1 tháng')
+    .max(3, 'Thời gian bảo lưu tối đa 3 tháng'),
+  paymentMethod: z.enum(['CASH', 'TRANSFER', 'CARD']),
+  notes: z.string().max(500).optional(),
 })
 
 export type CreateMembershipPlanInput = z.infer<typeof createMembershipPlanSchema>
 export type UpdateMembershipPlanInput = z.infer<typeof updateMembershipPlanSchema>
 export type RenewMembershipInput = z.infer<typeof renewMembershipSchema>
 export type RegisterMemberInput = z.infer<typeof registerMemberSchema>
+export type HoldMembershipInput = z.infer<typeof holdMembershipSchema>
 // ── Customer validation schemas ────────────────────────
 
 export const createCustomerSchema = z.object({

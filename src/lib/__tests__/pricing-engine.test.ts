@@ -129,8 +129,9 @@ describe('quoteCheckout — base pricing', () => {
       pricing: {
         findManyByIdsWithTiers: vi.fn(async () => []),
         findApplicableRule: vi.fn(async () => null),
+        findManyWithTiers: vi.fn(async () => []),
       },
-      promotions: { findAvailableById: vi.fn(async () => null) },
+      promotions: { findById: vi.fn(async () => null) },
       membership: { findActive: vi.fn(async () => null) },
       settings: { getNumeric: vi.fn(async () => 0) },
       product: { findManyByIds: vi.fn(async () => []) },

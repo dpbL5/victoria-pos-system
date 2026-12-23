@@ -17,7 +17,7 @@ Tiền giảm luôn được chặn trong khoảng từ `0đ` đến `playSubtot
 
 ## Thời điểm hiệu lực và snapshot
 
-Ngày, thứ và khung giờ chỉ xác định khuyến mại có được phép chọn tại thời điểm thu tiền hay không. `hourTo` là cận độc quyền: quy tắc `17–21` có hiệu lực từ 17:00 đến trước 21:00. Các quy tắc hiệu lực cùng lúc có thể cùng tồn tại; nhân viên chọn tối đa một quy tắc phù hợp hoặc chọn không áp dụng khuyến mại.
+Ngày, thứ và khung giờ xác định phần thời gian chơi được hưởng khuyến mại. Khi phiên kéo dài qua nhiều khung giờ, chỉ phần giờ chơi rơi vào khung ngày/thứ/giờ và ngày hiệu lực của khuyến mại được tính giảm; phần ngoài khung giữ nguyên giá. `hourTo` là cận độc quyền: quy tắc `17–21` có hiệu lực từ 17:00 đến trước 21:00. Các quy tắc hiệu lực cùng lúc có thể cùng tồn tại; nhân viên vẫn chọn tối đa một quy tắc hoặc chọn không áp dụng khuyến mại. Khuyến mại đã chọn nhưng không phủ bất kỳ đoạn nào của phiên → `PROMOTION_NOT_APPLICABLE`.
 
 Khi nhân viên xác nhận thu tiền cho khách vãng lai, hệ thống kiểm tra lại quy tắc được chọn còn hiệu lực, rồi snapshot ID, tên, loại và giá trị giảm vào `Session` và dòng giờ chơi của hóa đơn. Vì vậy, lịch không tự áp mã khi check-in và hóa đơn đã hoàn tất vẫn giữ được dấu vết khuyến mại đã dùng.
 

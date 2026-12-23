@@ -69,13 +69,13 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       countPaidBySession: vi.fn(async () => 0),
     },
     audit: { append: vi.fn(async () => {}), findMany: vi.fn() },
-    membership: { findLatest: vi.fn(), findActive: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn() },
+    membership: { findLatest: vi.fn(), findActive: vi.fn(), findById: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn(), updateExpiresAt: vi.fn(), findActiveHold: vi.fn(async () => null), findHoldByMembership: vi.fn(), findHoldById: vi.fn(), createHold: vi.fn(), cancelHold: vi.fn(), setHoldInvoice: vi.fn(), reverseHoldOnVoid: vi.fn(), shiftFutureMemberships: vi.fn(), countLockerHolders: vi.fn(), listLockerHolders: vi.fn() },
     membershipPlan: { findById: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), countUsage: vi.fn(), delete: vi.fn() },
     customer: { findById: vi.fn(), findByIdIncludingDeleted: vi.fn(), findByIdWithCount: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn(), softDelete: vi.fn(), addSpend: vi.fn(async () => {}), recordPlay: vi.fn(), findByPhone: vi.fn(), countWalkInsBetween: vi.fn() },
     shift: {
       findOpenForStaff: vi.fn(), findOpenIdForStaff: vi.fn(), findOpenOperational: vi.fn(), findByIdForClose: vi.fn(), calculateExpectedCash: vi.fn(), markParticipantsLeft: vi.fn(),
       upsertToolCloseCount: vi.fn(), upsertToolOpenCount: vi.fn(), close: vi.fn(), upsertParticipant: vi.fn(), findByIdOrThrow: vi.fn(), createWithLead: vi.fn(),
-      findByIdWithToolStats: vi.fn(), findByIdAccess: vi.fn(), findManyWithCount: vi.fn(), findByIdExport: vi.fn(), adjustCashDifference: vi.fn(),
+      findByIdWithToolStats: vi.fn(), findByIdAccess: vi.fn(), findManyWithCount: vi.fn(), findByIdExport: vi.fn(), adjustCashDifference: vi.fn(), updateReconciliation: vi.fn(),
     },
     pricing: { findApplicableRule: vi.fn(), findByIdWithTiers: vi.fn(), findManyByIdsWithTiers: vi.fn(async () => []), getApplicableRules: vi.fn(), countApplicable: vi.fn(), countAll: vi.fn(), findOverlapping: vi.fn(), findManyWithTiers: vi.fn(), findById: vi.fn(), createWithTiers: vi.fn(), update: vi.fn(), deleteTiersByRule: vi.fn(), createTiers: vi.fn(), delete: vi.fn() },
     promotions: { findAvailable: vi.fn(), findAvailableById: vi.fn(), findOverlapping: vi.fn(), findMany: vi.fn(), findById: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -83,8 +83,8 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
     session: {
       findByIdForCheckout: vi.fn(), findByIdWithCustomer: vi.fn(), findActiveByCustomer: vi.fn(), findMany: vi.fn(), findPlayDaysByCustomer: vi.fn(async () => []), findSellItemTotals: vi.fn(async () => ({})), findSellItems: vi.fn(async () => []), addSellItem: vi.fn(async () => {}), updateSellItemQuantity: vi.fn(async () => {}), removeSellItems: vi.fn(async () => {}), clearSellItems: vi.fn(async () => {}),
       countCreatedBetween: vi.fn(), createWithRefs: vi.fn(), createPricingGroup: vi.fn(), createPlayersForGroup: vi.fn(), updatePricingGroup: vi.fn(), update: vi.fn(),
-      decrementGroupRemaining: vi.fn(), sumRemainingPlayers: vi.fn(), findByIdWithPlayers: vi.fn(), findPlayersForPause: vi.fn(), pausePlayer: vi.fn(), resumePlayer: vi.fn(), pausePlayersForSession: vi.fn(), resumePlayersForSession: vi.fn(),
-      renamePlayer: vi.fn(), movePlayersToGroup: vi.fn(), markPlayersCheckedOut: vi.fn(),
+      decrementGroupRemaining: vi.fn(), incrementGroupRemaining: vi.fn(), sumRemainingPlayers: vi.fn(), findByIdWithPlayers: vi.fn(), findPlayersForPause: vi.fn(), pausePlayer: vi.fn(), resumePlayer: vi.fn(), pausePlayersForSession: vi.fn(), resumePlayersForSession: vi.fn(),
+      renamePlayer: vi.fn(), movePlayersToGroup: vi.fn(), markPlayersCheckedOut: vi.fn(), clearPlayersCheckedOut: vi.fn(),
     },
     product: {
       findManyByIds: vi.fn(async (): Promise<ProductRecord[]> => [
@@ -204,5 +204,80 @@ describe('runEditInvoice', () => {
     const auditCall = (repos.audit.append as ReturnType<typeof vi.fn>).mock.calls[0][0]
     expect(auditCall.action).toBe('INVOICE_EDIT')
     expect(auditCall.entityId).toBe('inv-1')
+  })
+
+  it('ca đã đóng: sửa hoá đơn tính lại expectedCash/cashDifference và ghi audit điều chỉnh', async () => {
+    const repos = makeRepositories()
+    repos.shift.findByIdForClose = vi.fn(async () => ({
+      id: 'shift-1',
+      status: 'CLOSED',
+      staffId: 'staff-1',
+      participants: [],
+      closingCash: 100_000,
+      expectedCash: 50_000,
+      cashDifference: 50_000,
+    }))
+    repos.shift.calculateExpectedCash = vi.fn(async () => 75_000)
+
+    await runEditInvoice(repos, { ...input, paymentMethod: 'TRANSFER' })
+
+    expect(repos.shift.updateReconciliation).toHaveBeenCalledWith('shift-1', {
+      expectedCash: 75_000,
+      cashDifference: 25_000,
+    })
+    const actions = (repos.audit.append as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0].action
+    )
+    expect(actions).toContain('SHIFT_RECONCILIATION_CORRECTION')
+  })
+
+  it('ca đang mở: sửa hoá đơn không ghi đè snapshot đối soát', async () => {
+    const repos = makeRepositories()
+    repos.shift.findByIdForClose = vi.fn(async () => ({
+      id: 'shift-1',
+      status: 'OPEN',
+      staffId: 'staff-1',
+      participants: [],
+      closingCash: null,
+      expectedCash: null,
+      cashDifference: null,
+    }))
+
+    await runEditInvoice(repos, input)
+
+    expect(repos.shift.updateReconciliation).not.toHaveBeenCalled()
+  })
+
+  it('dòng PRODUCT bán kèm không có StockMovement: hoàn tồn theo quantity trước khi trừ lại', async () => {
+    const repos = makeRepositories({
+      billing: {
+        ...makeRepositories().billing,
+        findByIdForEdit: vi.fn(async () => makeInvoice({
+          items: [{
+            id: 'item-sell',
+            type: 'PRODUCT',
+            productId: 'prod-1',
+            description: 'Nước suối',
+            quantity: 2,
+            unitPrice: 15_000,
+            subtotal: 30_000,
+            discountAmount: 0,
+            total: 30_000,
+            metadata: null,
+            stockMovements: [],
+          }],
+        })),
+      },
+    })
+
+    await runEditInvoice(repos, input)
+
+    expect(repos.billing.reverseStock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invoiceItemId: 'item-sell',
+        productId: 'prod-1',
+        quantity: 2,
+      })
+    )
   })
 })

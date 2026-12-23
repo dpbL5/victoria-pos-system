@@ -4,7 +4,7 @@
 // User không vào được module nào → '/' → layout hiển thị màn hình "Chưa phân vai".
 import { redirect } from 'next/navigation'
 import { requireAuth, type AuthUser } from '@/lib/shared/auth'
-import { firstAccessibleModuleRoute, hasPageAccess } from '@/lib/shared/permissions'
+import { firstAccessibleModuleRoute, hasAccess, hasPageAccess } from '@/lib/shared/permissions'
 
 export async function requirePageAccess(...groupKeys: string[]): Promise<AuthUser> {
   const user = await requireAuth()
@@ -13,4 +13,12 @@ export async function requirePageAccess(...groupKeys: string[]): Promise<AuthUse
     redirect(firstAccessibleModuleRoute(user.role?.permissions, roleKey) ?? '/')
   }
   return user
+}
+
+export async function requirePagePermission(permission: string): Promise<AuthUser> {
+  const user = await requireAuth()
+  const roleKey = user.role?.key
+  if (hasAccess(user.role?.permissions, roleKey, permission)) return user
+  const groupKey = permission.split('.')[0]
+  redirect(firstAccessibleModuleRoute(user.role?.permissions, roleKey, groupKey) ?? '/')
 }

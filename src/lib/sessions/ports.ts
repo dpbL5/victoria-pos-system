@@ -157,6 +157,8 @@ export interface SessionRepository {
   update(id: string, data: Prisma.SessionUncheckedUpdateInput): Promise<void>
   /** Giảm remainingCount của group — trả về remainingCount mới */
   decrementGroupRemaining(groupId: string, count: number): Promise<{ remainingCount: number }>
+  /** Tăng remainingCount của group khi void hóa đơn — trả về remainingCount mới */
+  incrementGroupRemaining(groupId: string, count: number): Promise<{ remainingCount: number }>
   /** Tổng remainingCount của tất cả groups trong session */
   sumRemainingPlayers(sessionId: string): Promise<number>
   /** Session + pricingGroups kèm players — cho checkout-preview + checkout group-aware */
@@ -179,6 +181,8 @@ export interface SessionRepository {
   movePlayersToGroup(playerIds: string[], groupId: string): Promise<void>
   /** Đánh dấu các player đã được tính tiền (checkout từng phần) */
   markPlayersCheckedOut(playerIds: string[], checkedOutAt: Date): Promise<void>
+  /** Trả các player đã thu về trạng thái chưa thu (void hóa đơn) */
+  clearPlayersCheckedOut(playerIds: string[]): Promise<void>
   /** Các dòng bán kèm chờ thu của phiên — cho checkout/preview */
   findSellItems(sessionId: string): Promise<SessionSellItemRecord[]>
   /** Thêm dòng bán kèm — upsert theo productId (cộng quantity nếu đã có) */

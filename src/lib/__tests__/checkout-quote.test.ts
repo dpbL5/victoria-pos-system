@@ -92,13 +92,21 @@ function deps(over: Partial<Record<keyof CheckoutQuoteDeps, unknown>> = {}): Che
       findManyByIdsWithTiers: async (ids: string[]) =>
         [RULE_100, RULE_80].filter((rule) => ids.includes(rule.id)),
       findApplicableRule: async () => RULE_100,
+      findManyWithTiers: async () => [RULE_100, RULE_80],
     },
     promotions: {
-      findAvailableById: async () => ({
-        ruleId: 'promo-1',
+      findById: async () => ({
+        id: 'promo-1',
         name: 'Giảm 10%',
         discountType: 'PERCENT' as const,
         discountValue: 10,
+        hourFrom: 0,
+        hourTo: null,
+        daysOfWeek: [],
+        dayType: 'WEEKDAY',
+        effectiveFrom: new Date('2026-01-01T00:00:00+07:00'),
+        effectiveTo: null,
+        isActive: true,
       }),
     },
     membership: { findActive: async () => null },
@@ -342,5 +350,73 @@ describe('quoteCheckout — receipt chain', () => {
     if (!result.ok) {
       expect(result.error.code).toBe('MEMBERSHIP_EXPIRED_DURING_CHECKOUT')
     }
+  })
+
+  it('chia đoạn theo khung giờ + khuyến mại chỉ giảm phần nằm trong khung', async () => {
+    const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
+    const HSSV_RULE: QuoteRule = {
+      ...RULE_100,
+      id: 'rule-hssv',
+      name: 'HSSV',
+      ratePerHour: 40_000,
+      hourFrom: 15,
+      hourTo: 17,
+      daysOfWeek: ALL_DAYS,
+    }
+    const NORMAL_RULE: QuoteRule = {
+      ...RULE_100,
+      id: 'rule-normal',
+      name: 'Giờ thường',
+      ratePerHour: 60_000,
+      hourFrom: 0,
+      hourTo: null,
+      daysOfWeek: ALL_DAYS,
+    }
+    const PROMO_ROW = {
+      id: 'promo-window',
+      name: 'Giảm 50% khung 15-16h',
+      discountType: 'PERCENT',
+      discountValue: 50,
+      hourFrom: 15,
+      hourTo: 16,
+      daysOfWeek: ALL_DAYS,
+      dayType: 'WEEKDAY',
+      effectiveFrom: new Date('2026-01-01T00:00:00+07:00'),
+      effectiveTo: null,
+      isActive: true,
+    }
+    const value = await quote(
+      session({ startTime: new Date('2026-10-19T15:30:00+07:00') }),
+      { mode: 'all' },
+      {
+        endTime: new Date('2026-10-19T17:30:00+07:00'),
+        quoteAt: AT,
+        pricingRuleId: HSSV_RULE.id,
+        promotionRuleId: PROMO_ROW.id,
+      },
+      deps({
+        pricing: {
+          findManyByIdsWithTiers: async (ids: string[]) =>
+            [HSSV_RULE, NORMAL_RULE].filter((rule) => ids.includes(rule.id)),
+          findApplicableRule: async () => NORMAL_RULE,
+          findManyWithTiers: async () => [HSSV_RULE, NORMAL_RULE],
+        },
+        promotions: { findById: async () => PROMO_ROW },
+      })
+    )
+
+    expect(value.quote.subtotal).toBe(90_000)
+    expect(value.quote.discountAmount).toBe(10_000)
+    expect(value.quote.grandTotal).toBe(80_000)
+    expect(value.quote.playerPricing?.[0].segments?.map((segment) => [segment.ruleName, segment.hours, segment.subtotal])).toEqual([
+      ['HSSV', 1.5, 60_000],
+      ['Giờ thường', 0.5, 30_000],
+    ])
+    expect(value.quote.promotion).toEqual({
+      ruleId: PROMO_ROW.id,
+      name: PROMO_ROW.name,
+      discountType: 'PERCENT',
+      discountValue: 50,
+    })
   })
 })

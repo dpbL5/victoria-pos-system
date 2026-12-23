@@ -50,13 +50,13 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       findInvoicesByCustomer: vi.fn(), countPaidBySession: vi.fn(async () => 0),
     },
     audit: { append: vi.fn(async () => {}), findMany: vi.fn() },
-    membership: { findLatest: vi.fn(), findActive: vi.fn(async () => null), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn() },
+    membership: { findLatest: vi.fn(), findActive: vi.fn(async () => null), findById: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn(), updateExpiresAt: vi.fn(), findActiveHold: vi.fn(async () => null), findHoldByMembership: vi.fn(), findHoldById: vi.fn(), createHold: vi.fn(), cancelHold: vi.fn(), setHoldInvoice: vi.fn(), reverseHoldOnVoid: vi.fn(), shiftFutureMemberships: vi.fn(), countLockerHolders: vi.fn(), listLockerHolders: vi.fn() },
     membershipPlan: { findById: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), countUsage: vi.fn(), delete: vi.fn() },
     customer: { findById: vi.fn(), findByIdIncludingDeleted: vi.fn(), findByIdWithCount: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn(), softDelete: vi.fn(), addSpend: vi.fn(async () => {}), recordPlay: vi.fn(async () => {}), findByPhone: vi.fn(), countWalkInsBetween: vi.fn() },
     shift: {
       findOpenForStaff: vi.fn(async () => ({ id: 'shift-1' }) as never), findOpenIdForStaff: vi.fn(async () => ({ id: 'shift-1' })), findOpenOperational: vi.fn(), findByIdForClose: vi.fn(), calculateExpectedCash: vi.fn(), markParticipantsLeft: vi.fn(),
       upsertToolCloseCount: vi.fn(), upsertToolOpenCount: vi.fn(), close: vi.fn(), upsertParticipant: vi.fn(), findByIdOrThrow: vi.fn(), createWithLead: vi.fn(),
-      findByIdWithToolStats: vi.fn(), findByIdAccess: vi.fn(), findManyWithCount: vi.fn(), findByIdExport: vi.fn(), adjustCashDifference: vi.fn(),
+      findByIdWithToolStats: vi.fn(), findByIdAccess: vi.fn(), findManyWithCount: vi.fn(), findByIdExport: vi.fn(), adjustCashDifference: vi.fn(), updateReconciliation: vi.fn(),
     },
     pricing: { findApplicableRule: vi.fn(async () => null), findByIdWithTiers: vi.fn(async () => null), findManyByIdsWithTiers: vi.fn(async () => []), getApplicableRules: vi.fn(), countApplicable: vi.fn(), countAll: vi.fn(), findOverlapping: vi.fn(), findManyWithTiers: vi.fn(), findById: vi.fn(), createWithTiers: vi.fn(), update: vi.fn(), deleteTiersByRule: vi.fn(), createTiers: vi.fn(), delete: vi.fn() },
     promotions: { findAvailable: vi.fn(), findAvailableById: vi.fn(async () => null), findOverlapping: vi.fn(), findMany: vi.fn(), findById: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -64,8 +64,8 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
     session: {
       findByIdForCheckout: vi.fn(), findByIdWithCustomer: vi.fn(), findActiveByCustomer: vi.fn(), findMany: vi.fn(), findPlayDaysByCustomer: vi.fn(async () => []), findSellItemTotals: vi.fn(async () => ({})), findSellItems: vi.fn(async () => []), addSellItem: vi.fn(async () => {}), updateSellItemQuantity: vi.fn(async () => {}), removeSellItems: vi.fn(async () => {}), clearSellItems: vi.fn(async () => {}),
       countCreatedBetween: vi.fn(), createWithRefs: vi.fn(), createPricingGroup: vi.fn(), createPlayersForGroup: vi.fn(), updatePricingGroup: vi.fn(), update: vi.fn(),
-      decrementGroupRemaining: vi.fn(), sumRemainingPlayers: vi.fn(async () => 0), findByIdWithPlayers: vi.fn(async () => makeSession()),
-      findPlayersForPause: vi.fn(), pausePlayer: vi.fn(), resumePlayer: vi.fn(), pausePlayersForSession: vi.fn(), resumePlayersForSession: vi.fn(), renamePlayer: vi.fn(), movePlayersToGroup: vi.fn(), markPlayersCheckedOut: vi.fn(),
+      decrementGroupRemaining: vi.fn(), incrementGroupRemaining: vi.fn(), sumRemainingPlayers: vi.fn(async () => 0), findByIdWithPlayers: vi.fn(async () => makeSession()),
+      findPlayersForPause: vi.fn(), pausePlayer: vi.fn(), resumePlayer: vi.fn(), pausePlayersForSession: vi.fn(), resumePlayersForSession: vi.fn(), renamePlayer: vi.fn(), movePlayersToGroup: vi.fn(), markPlayersCheckedOut: vi.fn(), clearPlayersCheckedOut: vi.fn(),
     },
     product: {
       findManyByIds: vi.fn(async () => []), findByIdForSale: vi.fn(), decrementStockIfAvailable: vi.fn(async () => ({ count: 1 })), recordSaleMovement: vi.fn(async () => {}),
@@ -172,7 +172,24 @@ describe('checkOut — guard trước transaction (business invariants)', () => 
       },
       // Hội viên còn hiệu lực — để guard PROMOTION_NOT_APPLICABLE được kiểm tra (không vướng MEMBERSHIP_EXPIRED)
       membership: { ...makeRepositories().membership, findActive: vi.fn(async () => ({ id: 'mem-1', customerId: 'cust-1', planId: 'plan-1', status: 'ACTIVE', startsAt: new Date('2026-08-01T00:00:00Z'), expiresAt: new Date('2026-08-30T00:00:00Z'), createdAt: new Date(), updatedAt: new Date(), plan: { id: 'plan-1', name: 'Gói tháng', price: 300000, durationMonths: 1, isActive: true, createdAt: new Date(), updatedAt: new Date() } } as never)) },
-      promotions: { ...makeRepositories().promotions, findAvailableById: vi.fn(async () => ({ ruleId: 'promo-1', name: 'Giảm', discountType: 'PERCENT' as const, discountValue: 10 })) },
+      promotions: {
+        ...makeRepositories().promotions,
+        findById: vi.fn(async () => ({
+          id: 'promo-1',
+          name: 'Giảm',
+          discountType: 'PERCENT',
+          discountValue: 10,
+          hourFrom: 0,
+          hourTo: null,
+          daysOfWeek: [],
+          dayType: 'WEEKDAY',
+          effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+          effectiveTo: null,
+          isActive: true,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+          updatedAt: new Date('2026-01-01T00:00:00Z'),
+        } as never)),
+      },
     })
     const result = await checkOut(makeInput({ promotionRuleId: 'promo-1' }), repos)
     expect(result).toEqual({ ok: false, error: { code: 'PROMOTION_NOT_APPLICABLE' } })

@@ -5,6 +5,8 @@ import type { Repositories } from '@/lib/infrastructure/repositories'
 import type { HttpErrorInfo } from '@/lib/infrastructure/api-helpers'
 import type { Prisma } from '@/generated/prisma/client'
 import type { PaymentMethod } from '@/types'
+import { recalculateClosedShift } from './reconcile-closed-shift'
+import { reverseInvoiceItemStock } from './reverse-invoice-item-stock'
 
 export interface EditInvoiceInput {
   invoiceId: string
@@ -52,7 +54,6 @@ export async function runEditInvoice(
   const timestamp = new Date().toISOString()
   const oldGrandTotal = invoice.grandTotal
   const oldPayment = invoice.payments[0]
-  let reversedStockQty = 0
 
   // ── Snapshot BEFORE (cho audit) ──
   const beforeSnapshot = {
@@ -73,40 +74,22 @@ export async function runEditInvoice(
   }
 
   // ── 2. Reverse stock (own items) ──
-  for (const item of invoice.items) {
-    if (!item.productId) continue
-    for (const movement of item.stockMovements) {
-      const returnQty = Math.abs(movement.quantity)
-      await tx.billing.reverseStock({
-        invoiceItemId: item.id,
-        productId: movement.productId ?? item.productId,
-        shiftId: invoice.shiftId,
-        staffId,
-        quantity: returnQty,
-        reason: `Sửa hoá đơn ${invoice.invoiceNo} bởi ${actorName}`,
-      })
-      reversedStockQty += returnQty
-    }
-  }
+  let reversedStockQty = await reverseInvoiceItemStock(tx, {
+    items: invoice.items,
+    shiftId: invoice.shiftId,
+    staffId,
+    reason: `Sửa hoá đơn ${invoice.invoiceNo} bởi ${actorName}`,
+  })
 
   // ── 3. Reverse stock (merged DRAFT invoices) ──
   if (invoice.sessionId) {
     const draftItems = await tx.billing.findMergedDraftItems(invoice.sessionId, invoice.invoiceNo)
-    for (const item of draftItems) {
-      if (!item.productId) continue
-      for (const movement of item.stockMovements) {
-        const returnQty = Math.abs(movement.quantity)
-        await tx.billing.reverseStock({
-          invoiceItemId: item.id,
-          productId: movement.productId ?? item.productId,
-          shiftId: invoice.shiftId,
-          staffId,
-          quantity: returnQty,
-          reason: `Sửa hoá đơn gộp ${invoice.invoiceNo} bởi ${actorName}`,
-        })
-        reversedStockQty += returnQty
-      }
-    }
+    reversedStockQty += await reverseInvoiceItemStock(tx, {
+      items: draftItems,
+      shiftId: invoice.shiftId,
+      staffId,
+      reason: `Sửa hoá đơn gộp ${invoice.invoiceNo} bởi ${actorName}`,
+    })
   }
 
   // ── 4. Delete old items + payment ──
@@ -222,6 +205,7 @@ export async function runEditInvoice(
   // ── 9. Create new payment ──
   await tx.billing.createPayment({
     invoiceId,
+    sessionId: invoice.sessionId,
     shiftId: invoice.shiftId,
     staffId,
     // Payment.totalHours required — invoice PAID luôn có payment gốc để copy giờ chơi
@@ -293,6 +277,15 @@ export async function runEditInvoice(
       appliedStockQuantity: appliedStockQty,
       actorName,
     },
+  })
+
+  await recalculateClosedShift(tx, {
+    shiftId: invoice.shiftId,
+    staffId,
+    actorName,
+    invoiceNo: invoice.invoiceNo,
+    sourceAction: 'INVOICE_EDIT',
+    reason: notes ?? null,
   })
 
   return {

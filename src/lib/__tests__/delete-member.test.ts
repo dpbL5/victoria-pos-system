@@ -30,7 +30,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       countPaidBySession: vi.fn(async () => 0),
     },
     audit: { append: vi.fn(async () => {}), findMany: vi.fn() },
-    membership: { findLatest: vi.fn(), findActive: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn() },
+    membership: { findLatest: vi.fn(), findActive: vi.fn(), findById: vi.fn(), create: vi.fn(), cancel: vi.fn(), findManyByCustomer: vi.fn(), updateExpiresAt: vi.fn(), findActiveHold: vi.fn(async () => null), findHoldByMembership: vi.fn(), findHoldById: vi.fn(), createHold: vi.fn(), cancelHold: vi.fn(), setHoldInvoice: vi.fn(), reverseHoldOnVoid: vi.fn(), shiftFutureMemberships: vi.fn(), countLockerHolders: vi.fn(), listLockerHolders: vi.fn() },
     membershipPlan: { findById: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), countUsage: vi.fn(), delete: vi.fn() },
     customer: {
       findById: vi.fn(),
@@ -74,6 +74,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       findManyWithCount: vi.fn(),
       findByIdExport: vi.fn(),
       adjustCashDifference: vi.fn(),
+      updateReconciliation: vi.fn(),
     },
     pricing: {
       findApplicableRule: vi.fn(),
@@ -112,6 +113,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       updatePricingGroup: vi.fn(),
       update: vi.fn(),
       decrementGroupRemaining: vi.fn(),
+      incrementGroupRemaining: vi.fn(),
       sumRemainingPlayers: vi.fn(),
       findByIdWithPlayers: vi.fn(),
       findPlayersForPause: vi.fn(),
@@ -121,6 +123,7 @@ function makeRepositories(overrides: Partial<Repositories> = {}): Repositories {
       resumePlayersForSession: vi.fn(),
       renamePlayer: vi.fn(),
       markPlayersCheckedOut: vi.fn(),
+      clearPlayersCheckedOut: vi.fn(),
       movePlayersToGroup: vi.fn(async () => {}),
     },
     product: {

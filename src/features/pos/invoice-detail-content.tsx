@@ -380,6 +380,16 @@ type PlayerPricing = {
   discountAmount?: number
   total?: number
   pricingRuleName?: string
+  segments?: Array<{
+    ruleId?: string
+    ruleName?: string
+    startTime?: string
+    endTime?: string
+    hours?: number
+    subtotal?: number
+    discountAmount?: number
+    total?: number
+  }>
   /** Gắn từ metadata.playerPauses khi dựng bảng — không nằm trong playerPricing */
   pausedSeconds?: number
 }
@@ -740,6 +750,16 @@ function PlayerRow({ row }: { row: Extract<TableRow, { kind: 'player' }> }) {
               <p className="mt-0.5 text-xs text-text-tertiary">
                 Nghỉ {formatPausedHMS(pausedSeconds)}
               </p>
+            )}
+            {(player.segments?.length ?? 0) > 1 && (
+              <div className="mt-1 space-y-0.5 text-xs text-text-tertiary">
+                {player.segments?.map((segment, index) => (
+                  <p key={`${segment.ruleId ?? 'seg'}-${segment.startTime ?? index}`}>
+                    {formatHours(segment.hours ?? 0)} · {segment.ruleName ?? ''}
+                    {segment.total != null ? ` · ${formatVND(segment.total)}` : ''}
+                  </p>
+                ))}
+              </div>
             )}
             {discount > 0 && (
             <p className="mt-0.5 text-xs text-danger">

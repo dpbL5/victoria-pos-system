@@ -126,6 +126,7 @@ export interface VoidInvoiceItemRef {
   id: string
   type: string
   productId: string | null
+  quantity: number
   metadata?: Prisma.JsonValue | null
   total?: number
   stockMovements: VoidStockMovementRef[]

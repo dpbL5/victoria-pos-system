@@ -306,6 +306,14 @@ export function createSessionRepository(store: SessionStore): SessionRepository 
       })
     },
 
+    async incrementGroupRemaining(groupId, count) {
+      return store.sessionPricingGroup.update({
+        where: { id: groupId },
+        data: { remainingCount: { increment: count } },
+        select: { remainingCount: true },
+      })
+    },
+
     async sumRemainingPlayers(sessionId) {
       const groups = await store.sessionPricingGroup.findMany({
         where: { sessionId },
@@ -394,6 +402,14 @@ export function createSessionRepository(store: SessionStore): SessionRepository 
       await store.sessionPlayer.updateMany({
         where: { id: { in: playerIds } },
         data: { checkedOutAt },
+      })
+    },
+
+    async clearPlayersCheckedOut(playerIds) {
+      if (playerIds.length === 0) return
+      await store.sessionPlayer.updateMany({
+        where: { id: { in: playerIds } },
+        data: { checkedOutAt: null },
       })
     },
   }

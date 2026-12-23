@@ -113,11 +113,29 @@ export interface MembershipPlan {
   isActive: boolean
 }
 
+export interface MembershipHold {
+  id: string
+  membershipId: string
+  months: number
+  feePerMonth: number | string
+  totalFee: number | string
+  startedAt: string
+  resumeAt: string
+  originalExpiresAt: string
+  extendedExpiresAt: string
+  cancelledAt: string | null
+  cancelledBy: string | null
+  cancelledExpiresAt: string | null
+  invoiceId: string | null
+}
+
 export interface Membership {
   id: string
   startsAt: string
   expiresAt: string
   status: 'ACTIVE' | 'CANCELLED'
+  hasLocker?: boolean
+  hold?: MembershipHold | null
   plan?: MembershipPlan
 }
 

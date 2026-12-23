@@ -5,8 +5,10 @@ import { runInTransaction } from '@/lib/infrastructure/db-helpers'
 import type { Repositories } from '@/lib/infrastructure/repositories'
 import { repositories } from '@/lib/infrastructure/repositories'
 import type { HttpErrorInfo } from '@/lib/infrastructure/api-helpers'
+import type { CreateInvoiceLineInput } from '@/lib/invoicing/ports'
 import { generateInvoiceNo } from '@/lib/invoicing'
 import { calculateRenewalPeriod } from '../helpers'
+import { resolveLockerAddon } from './locker-addon'
 import type { PaymentMethod } from '@/types'
 
 export interface RegisterMemberInput {
@@ -17,6 +19,7 @@ export interface RegisterMemberInput {
   paymentMethod: PaymentMethod
   paidAt?: Date
   notes?: string
+  locker?: boolean
 }
 
 export interface RegisterMemberResult {
@@ -30,7 +33,16 @@ export async function registerMember(
   input: RegisterMemberInput,
   deps: Repositories = repositories
 ): Promise<Result<RegisterMemberResult>> {
-  const { staffId, fullName, phone, planId, paymentMethod, paidAt = new Date(), notes } = input
+  const {
+    staffId,
+    fullName,
+    phone,
+    planId,
+    paymentMethod,
+    paidAt = new Date(),
+    notes,
+    locker = false,
+  } = input
 
   // Validation trước transaction → return err
   const [plan, openShift] = await Promise.all([
@@ -50,8 +62,20 @@ export async function registerMember(
   }
 
   const { startsAt, expiresAt } = calculateRenewalPeriod(null, plan.durationMonths, paidAt)
+  const capacityNow = new Date()
 
   const result = await runInTransaction(async (tx) => {
+    let lockerFee = 0
+    let lockerFeePerMonth = 0
+    if (locker) {
+      const addon = await resolveLockerAddon(tx, {
+        durationMonths: plan.durationMonths,
+        now: capacityNow,
+      })
+      lockerFee = addon.lockerFee
+      lockerFeePerMonth = addon.lockerFeePerMonth
+    }
+
     const customer = await tx.customer.create({
       fullName,
       phone: phone || null,
@@ -64,7 +88,47 @@ export async function registerMember(
       startsAt,
       expiresAt,
       status: 'ACTIVE',
+      hasLocker: locker,
     })
+
+    const planPrice = Number(plan.price)
+    const totalAmount = planPrice + lockerFee
+
+    const lines: CreateInvoiceLineInput[] = [
+      {
+        type: 'MEMBERSHIP_FEE',
+        description: `Phí hội viên - ${plan.name}`,
+        quantity: 1,
+        unitPrice: planPrice,
+        subtotal: planPrice,
+        discountAmount: 0,
+        total: planPrice,
+        metadata: {
+          membershipId: membership.id,
+          planId: plan.id,
+          startsAt: startsAt.toISOString(),
+          expiresAt: expiresAt.toISOString(),
+        },
+      },
+    ]
+
+    if (locker) {
+      lines.push({
+        type: 'SERVICE',
+        description: `Dịch vụ Locker (${plan.durationMonths} tháng)`,
+        quantity: plan.durationMonths,
+        unitPrice: lockerFeePerMonth,
+        subtotal: lockerFee,
+        discountAmount: 0,
+        total: lockerFee,
+        metadata: {
+          kind: 'LOCKER',
+          membershipId: membership.id,
+          lockerMonths: plan.durationMonths,
+          lockerFeePerMonth,
+        },
+      })
+    }
 
     const invoice = await tx.billing.createPaidInvoice({
       invoiceNo: generateInvoiceNo('MEM'),
@@ -73,26 +137,10 @@ export async function registerMember(
       staffId,
       paidAt,
       notes,
-      subtotal: Number(plan.price),
+      subtotal: totalAmount,
       discountTotal: 0,
-      grandTotal: Number(plan.price),
-      lines: [
-        {
-          type: 'MEMBERSHIP_FEE',
-          description: `Phí hội viên - ${plan.name}`,
-          quantity: 1,
-          unitPrice: Number(plan.price),
-          subtotal: Number(plan.price),
-          discountAmount: 0,
-          total: Number(plan.price),
-          metadata: {
-            membershipId: membership.id,
-            planId: plan.id,
-            startsAt: startsAt.toISOString(),
-            expiresAt: expiresAt.toISOString(),
-          },
-        },
-      ],
+      grandTotal: totalAmount,
+      lines,
     })
 
     const membershipPayment = await tx.billing.createMembershipPayment({
@@ -102,13 +150,13 @@ export async function registerMember(
       invoiceId: invoice.id,
       shiftId: openShift.id,
       staffId,
-      amount: Number(plan.price),
+      amount: totalAmount,
       paymentMethod,
       paidAt,
       notes,
     })
 
-    await tx.customer.addSpend(customer.id, Number(plan.price))
+    await tx.customer.addSpend(customer.id, totalAmount)
 
     await tx.audit.append({
       userId: staffId,
@@ -122,11 +170,13 @@ export async function registerMember(
         planId: plan.id,
         startsAt: startsAt.toISOString(),
         expiresAt: expiresAt.toISOString(),
+        hasLocker: locker,
+        lockerFee,
       },
     })
 
     return { customer, membership, invoiceId: invoice.id, membershipPaymentId: membershipPayment.id }
-  })
+  }, locker ? { isolationLevel: 'Serializable' } : undefined)
 
   if (!result.ok) return result
   const value = result.value
@@ -151,6 +201,10 @@ export function mapRegisterMemberError(error: DomainError): HttpErrorInfo {
       return { code: 'PLAN_NOT_FOUND', message: 'Gói hội viên không tồn tại hoặc đã ngừng dùng', status: 404 }
     case 'CUSTOMER_ALREADY_EXISTS':
       return { code: 'CUSTOMER_ALREADY_EXISTS', message: 'Số điện thoại này đã được đăng ký hội viên', status: 409 }
+    case 'LOCKER_FEE_NOT_CONFIGURED':
+      return { code: 'LOCKER_FEE_NOT_CONFIGURED', message: 'Chưa cấu hình phí dịch vụ locker', status: 400 }
+    case 'LOCKER_FULL':
+      return { code: 'LOCKER_FULL', message: 'Hết locker trống', status: 409 }
     default:
       return { code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 }
   }

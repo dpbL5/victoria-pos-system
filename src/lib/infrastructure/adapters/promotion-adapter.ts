@@ -13,14 +13,13 @@ import type { PromotionRepository } from '@/lib/promotions'
 export function createPromotionRepository(store: PromotionStore): PromotionRepository {
   return {
     async findAvailable(at) {
-      const rules = await store.promotionRule.findMany({
+      return store.promotionRule.findMany({
         where: promotionRuleWhere(at),
         orderBy: [
           { effectiveFrom: 'desc' },
           { createdAt: 'desc' },
         ],
       })
-      return rules.map(toPromotionSnapshot)
     },
 
     async findAvailableById(id, at) {
