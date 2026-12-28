@@ -74,5 +74,14 @@ export function createUserRepository(store: UserStore): UserRepository {
         select: { shiftId: true },
       })
     },
+    async countActiveAdminsExcluding(userId) {
+      return store.user.count({
+        where: {
+          isActive: true,
+          id: { not: userId },
+          role: { key: 'ADMIN' },
+        },
+      })
+    },
   }
 }

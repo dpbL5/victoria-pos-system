@@ -24,11 +24,11 @@ export function generateCSRFToken(): string {
 }
 
 // ── Set cookie ───────────────────────────────────────────
-export async function setCSRFCookie(token: string): Promise<void> {
+export async function setCSRFCookie(token: string, secure: boolean): Promise<void> {
   const cookieStore = await cookies()
   cookieStore.set(CSRF_COOKIE, token, {
     httpOnly: false,       // Client cần đọc bằng JS
-    secure: process.env.NODE_ENV === 'production',
+    secure,
     sameSite: 'lax',
     path: '/',
     maxAge: 60 * 60 * 24 * 7,  // 1 tuần — khớp session

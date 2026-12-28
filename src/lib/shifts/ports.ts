@@ -59,6 +59,8 @@ export interface ShiftRepository {
   findByIdWithToolStats(shiftId: string): Promise<ShiftReportRow | null>
   /** Shift tối giản (staffId/status/participants) — cho IDOR check transactions route */
   findByIdAccess(shiftId: string): Promise<{ id: string; staffId: string; status: string; participants: Array<{ staffId: string }> } | null>
+  /** Ca mà nhân viên được truy cập (người mở ca hoặc participant) — null nếu không tham gia */
+  findByIdForStaff(shiftId: string, staffId: string): Promise<{ id: string } | null>
   /** Danh sách ca + phân trang (filter openedAt/status/staffScope) — GET /api/shifts */
   findManyWithCount(input: ShiftListFilter): Promise<{ rows: ShiftListRow[]; total: number }>
   /** Shift tối giản (id/status/openedAt) — cho export route */

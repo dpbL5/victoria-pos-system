@@ -5,7 +5,7 @@ import { userHasPermission } from "@/lib/shared/auth";
 import { validateCSRF } from "@/lib/shared/csrf";
 import { repositories } from "@/lib/infrastructure/repositories";
 import { deleteMember, mapDeleteMemberError, updateCustomer, mapUpdateCustomerError, updateCustomerSchema } from "@/lib/memberships";
-import { apiError, resultToResponse, ERR_CSRF, ERR_FORBIDDEN, ERR_UNAUTHORIZED } from "@/lib/infrastructure/api-helpers";
+import { apiError, resultToResponse, ERR_CSRF, ERR_FORBIDDEN, ERR_UNAUTHORIZED, ERR_RATE_LIMITED } from "@/lib/infrastructure/api-helpers";
 
 // ── GET: Chi tiết khách hàng ───────────────────────────
 export async function GET(
@@ -13,7 +13,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireAuth();
+    const auth = await requireAuth();
+    if (!userHasPermission(auth, 'customers.view', 'memberships.view', 'memberships.register', 'memberships.renew', 'memberships.backdate', 'memberships.plans.manage')) {
+      return apiError(ERR_FORBIDDEN);
+    }
     const { id } = await params;
 
     const customer = await repositories.customer.findByIdWithCount(id);
@@ -42,6 +45,9 @@ export async function POST(
 ) {
   try {
     const auth = await requireMutationAuth(request);
+    if (!userHasPermission(auth, 'customers.edit')) {
+      return apiError(ERR_FORBIDDEN);
+    }
     const { id } = await params;
 
     const body = await request.json();
@@ -64,6 +70,7 @@ export async function POST(
     const message = (error as Error).message;
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED);
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF);
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED);
     if (message === 'FORBIDDEN') return apiError(ERR_FORBIDDEN);
     console.error('POST /api/customers/[id] error:', error);
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 });
@@ -102,6 +109,7 @@ export async function PUT(
     const message = (error as Error).message;
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED);
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF);
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED);
     if (message === 'FORBIDDEN') return apiError(ERR_FORBIDDEN);
     console.error('PUT /api/customers/[id] error:', error);
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 });
@@ -131,6 +139,7 @@ export async function DELETE(
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     if (message === 'FORBIDDEN') return apiError(ERR_FORBIDDEN)
     console.error('DELETE /api/customers/[id] error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })

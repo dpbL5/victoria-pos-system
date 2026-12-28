@@ -33,7 +33,7 @@ export async function updateSession(
   if (!input.canEditAny) {
     const isOwner = existing.staffId === input.staffId
     const isParticipant = existing.shiftId
-      ? Boolean(await deps.shift.findByIdAccess(existing.shiftId))
+      ? Boolean(await deps.shift.findByIdForStaff(existing.shiftId, input.staffId))
       : false
     if (!isOwner && !isParticipant) return err('FORBIDDEN')
   }

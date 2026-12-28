@@ -9,6 +9,7 @@ import {
   resultToResponse,
   ERR_UNAUTHORIZED,
   ERR_CSRF,
+  ERR_RATE_LIMITED,
 } from '@/lib/infrastructure/api-helpers'
 
 export async function POST(
@@ -32,6 +33,7 @@ export async function POST(
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     if ((error as { code?: string }).code === 'P2034') {
       return apiError({ code: 'CONFLICT', message: 'Dữ liệu vừa thay đổi. Hãy tải lại và thử lại', status: 409 })
     }

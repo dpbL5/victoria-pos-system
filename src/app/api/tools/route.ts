@@ -3,10 +3,21 @@ import { requireAuth, requireMutationAuth } from '@/lib/shared/auth'
 import { userHasPermission } from '@/lib/shared/auth'
 import { repositories } from '@/lib/infrastructure/repositories'
 import { createToolSchema } from '@/lib/tools'
+import { groupPermissionKeys } from '@/lib/shared/permissions'
+
+// Đọc danh sách dụng cụ: quản lý dụng cụ + đếm dụng cụ + đóng ca (đối soát)
+const TOOL_READ_PERMISSIONS = [
+  ...groupPermissionKeys('tools'),
+  'tools.count',
+  'shifts.close',
+]
 
 export async function GET() {
   try {
-    await requireAuth()
+    const auth = await requireAuth()
+    if (!userHasPermission(auth, ...TOOL_READ_PERMISSIONS)) {
+      return NextResponse.json({ success: false, error: 'Không có quyền' }, { status: 403 })
+    }
 
     const tools = await repositories.tool.findMany()
 
@@ -50,6 +61,9 @@ export async function POST(request: NextRequest) {
     }
     if (message === 'CSRF_MISMATCH') {
       return NextResponse.json({ success: false, error: 'Yêu cầu không hợp lệ (CSRF)' }, { status: 403 })
+    }
+    if (message === 'RATE_LIMITED') {
+      return NextResponse.json({ success: false, error: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.' }, { status: 429 })
     }
     console.error('POST /api/tools error:', error)
     return NextResponse.json({ success: false, error: 'Lỗi máy chủ' }, { status: 500 })

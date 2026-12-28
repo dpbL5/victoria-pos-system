@@ -32,7 +32,7 @@ export async function GET(
     if (!userHasPermission(auth, 'sessions.edit', 'sessions.monitor')) {
       const isOwner = session.staffId === auth.userId;
       const isParticipant = session.shiftId
-        ? Boolean(await repositories.shift.findByIdAccess(session.shiftId))
+        ? Boolean(await repositories.shift.findByIdForStaff(session.shiftId, auth.userId))
         : false;
       if (!isOwner && !isParticipant) {
         return apiError({ code: "FORBIDDEN", message: "Không có quyền truy cập phiên này", status: 403 });

@@ -5,7 +5,7 @@ import { validateCSRF } from '@/lib/shared/csrf'
 import { applyStockMovement, mapApplyStockMovementError } from '@/lib/sessions'
 import { repositories } from '@/lib/infrastructure/repositories'
 import { stockMovementSchema } from '@/lib/sessions'
-import { apiError, resultToResponse, ERR_UNAUTHORIZED, ERR_FORBIDDEN, ERR_CSRF } from '@/lib/infrastructure/api-helpers'
+import { apiError, resultToResponse, ERR_UNAUTHORIZED, ERR_FORBIDDEN, ERR_CSRF, ERR_RATE_LIMITED } from '@/lib/infrastructure/api-helpers'
 
 export async function POST(
   request: NextRequest,
@@ -46,6 +46,7 @@ export async function POST(
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     if (message === 'FORBIDDEN') return apiError(ERR_FORBIDDEN)
     console.error('POST /api/products/[id]/stock error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })

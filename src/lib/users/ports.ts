@@ -35,4 +35,6 @@ export interface UserRepository {
   update(id: string, data: { fullName?: string; roleId?: string | null; isActive?: boolean; passwordHash?: string }): Promise<UserListItem>
   /** Participants chưa rời ca của staff — chặn khoá user đang trong ca OPEN */
   findActiveOpenShiftParticipants(staffId: string): Promise<Array<{ shiftId: string }>>
+  /** Đếm ADMIN đang hoạt động khác (trừ userId) — chặn mất ADMIN cuối cùng */
+  countActiveAdminsExcluding(userId: string): Promise<number>
 }

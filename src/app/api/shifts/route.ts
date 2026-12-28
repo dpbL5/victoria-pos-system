@@ -7,7 +7,7 @@ import {
   shiftWithParticipantsInclude,
   shiftWithAllParticipantsInclude,
 } from '@/lib/shifts'
-import { apiError, ERR_UNAUTHORIZED, ERR_CSRF } from '@/lib/infrastructure/api-helpers'
+import { apiError, ERR_UNAUTHORIZED, ERR_CSRF, ERR_RATE_LIMITED } from '@/lib/infrastructure/api-helpers'
 import { parseStartOfDay, toInputDate } from '@/lib/shared/utils'
 import { Prisma } from '@/generated/prisma/client'
 import { repositories } from '@/lib/infrastructure/repositories'
@@ -185,6 +185,7 @@ export async function POST(request: NextRequest) {
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     console.error('POST /api/shifts error:', error)
     return apiError({ code: 'SERVER_ERROR', message: 'Lỗi máy chủ', status: 500 })
   }

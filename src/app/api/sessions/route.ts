@@ -10,6 +10,7 @@ import {
   resultToResponse,
   ERR_UNAUTHORIZED,
   ERR_CSRF,
+  ERR_RATE_LIMITED,
 } from '@/lib/infrastructure/api-helpers'
 
 async function getSessions(request: NextRequest) {
@@ -93,6 +94,7 @@ async function postSession(request: NextRequest) {
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     console.error('POST /api/sessions error:', error)
     return apiError({ code: 'SERVER_ERROR', message: 'Lỗi máy chủ', status: 500 })
   }

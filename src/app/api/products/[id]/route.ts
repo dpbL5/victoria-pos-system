@@ -4,7 +4,7 @@ import { requireMutationAuth } from '@/lib/shared/auth'
 import { userHasPermission } from '@/lib/shared/auth'
 import { validateCSRF } from '@/lib/shared/csrf'
 import { deleteProduct, mapDeleteProductError } from '@/lib/sessions'
-import { apiError, ERR_UNAUTHORIZED, ERR_FORBIDDEN, ERR_CSRF } from '@/lib/infrastructure/api-helpers'
+import { apiError, ERR_UNAUTHORIZED, ERR_FORBIDDEN, ERR_CSRF, ERR_RATE_LIMITED } from '@/lib/infrastructure/api-helpers'
 
 export async function DELETE(
   request: NextRequest,
@@ -41,6 +41,7 @@ export async function DELETE(
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     if (message === 'FORBIDDEN') return apiError(ERR_FORBIDDEN)
     console.error('DELETE /api/products/[id] error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })

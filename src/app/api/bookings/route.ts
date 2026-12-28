@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { apiError, apiSuccess, ERR_CSRF, ERR_UNAUTHORIZED, resultToResponse } from '@/lib/infrastructure/api-helpers'
+import { apiError, apiSuccess, ERR_CSRF, ERR_UNAUTHORIZED, ERR_RATE_LIMITED, resultToResponse } from '@/lib/infrastructure/api-helpers'
 import { repositories } from '@/lib/infrastructure/repositories'
 import { autoCancelStaleBookings, createBooking, createBookingSchema, mapBookingError } from '@/lib/bookings'
 import { requireAuth, requireMutationAuth, userHasPermission } from '@/lib/shared/auth'
@@ -47,6 +47,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if ((error as Error).message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if ((error as Error).message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if ((error as Error).message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     console.error('POST /api/bookings error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })
   }

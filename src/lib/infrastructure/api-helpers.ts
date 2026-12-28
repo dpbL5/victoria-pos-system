@@ -32,3 +32,4 @@ export function resultToResponse<T>(
 export const ERR_UNAUTHORIZED = { code: 'UNAUTHORIZED', message: 'Chưa đăng nhập', status: 401 } as const
 export const ERR_FORBIDDEN = { code: 'FORBIDDEN', message: 'Không có quyền', status: 403 } as const
 export const ERR_CSRF = { code: 'CSRF_MISMATCH', message: 'Yêu cầu không hợp lệ (CSRF)', status: 403 } as const
+export const ERR_RATE_LIMITED = { code: 'RATE_LIMITED', message: 'Quá nhiều yêu cầu. Thử lại sau.', status: 429 } as const

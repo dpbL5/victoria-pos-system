@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
-import { apiError, apiSuccess, ERR_CSRF, ERR_UNAUTHORIZED, resultToResponse } from '@/lib/infrastructure/api-helpers'
+import { apiError, apiSuccess, ERR_CSRF, ERR_UNAUTHORIZED, ERR_RATE_LIMITED, resultToResponse } from '@/lib/infrastructure/api-helpers'
 import { repositories } from '@/lib/infrastructure/repositories'
 import { bookingStatusSchema, mapBookingError, setBookingStatus, updateBooking, updateBookingSchema } from '@/lib/bookings'
 import { checkInBooking } from '@/lib/sessions'
@@ -61,6 +61,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   } catch (error) {
     if ((error as Error).message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if ((error as Error).message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if ((error as Error).message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     console.error('PATCH /api/bookings/[id] error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })
   }

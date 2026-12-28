@@ -34,8 +34,22 @@ const SESSION_SECRET = new TextEncoder().encode(rawSessionSecret);
 const SESSION_NAME = "qltrungcung_session";
 const SESSION_MAX_AGE = 60 * 60 * 24 * 7; // 1 tuần
 
+// ── Cookie Secure theo scheme thực của request ──────────
+// Không dùng NODE_ENV: production chạy nội bộ qua HTTP LAN (vd http://192.168.x.x:3000)
+// thì browser từ chối lưu cookie Secure → đăng nhập xong bị đá về /login.
+// Trên Vercel/reverse proxy TLS, x-forwarded-proto = https.
+export function isSecureRequest(request: Request): boolean {
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto) return forwardedProto === "https";
+  return request.url.startsWith("https://");
+}
+
 // ── Create session ─────────────────────────────────────
-export async function createSession(payload: SessionPayload): Promise<string> {
+export async function createSession(payload: SessionPayload, secure: boolean): Promise<string> {
   const token = await new SignJWT({ ...payload })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -45,7 +59,7 @@ export async function createSession(payload: SessionPayload): Promise<string> {
   const cookieStore = await cookies();
   cookieStore.set(SESSION_NAME, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     sameSite: "lax",
     maxAge: SESSION_MAX_AGE,
     path: "/",
@@ -53,7 +67,7 @@ export async function createSession(payload: SessionPayload): Promise<string> {
 
   // Set CSRF token cookie (readable by client JS)
   const csrfToken = generateCSRFToken();
-  await setCSRFCookie(csrfToken);
+  await setCSRFCookie(csrfToken, secure);
 
   return token;
 }

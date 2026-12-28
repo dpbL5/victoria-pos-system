@@ -5,6 +5,7 @@ import { runInTransaction } from '@/lib/infrastructure/db-helpers'
 import type { HttpErrorInfo } from '@/lib/infrastructure/api-helpers'
 import type { Repositories } from '@/lib/infrastructure/repositories'
 import { repositories } from '@/lib/infrastructure/repositories'
+import { isSuperuserRole } from '@/lib/shared/permissions'
 import bcrypt from 'bcryptjs'
 import type { UserListItem } from '../ports'
 
@@ -27,6 +28,14 @@ export async function createUser(
 ): Promise<Result<CreateUserResult>> {
   const existing = await deps.user.findByUsername(input.username)
   if (existing) return err('USERNAME_EXISTS')
+
+  // Chỉ ADMIN hệ thống mới được gán vai trò ADMIN — chặn leo thang đặc quyền qua users.create
+  if (input.roleId) {
+    const role = await deps.role.findById(input.roleId)
+    if (!role) return err('ROLE_NOT_FOUND')
+    const actor = await deps.user.findById(input.staffId)
+    if (role.key === 'ADMIN' && !isSuperuserRole(actor?.role)) return err('FORBIDDEN')
+  }
 
   const passwordHash = await bcrypt.hash(input.password, 12)
 
@@ -63,6 +72,10 @@ export function mapCreateUserError(error: DomainError): HttpErrorInfo {
   switch (error.code) {
     case 'USERNAME_EXISTS':
       return { code: 'USERNAME_EXISTS', message: 'Tên đăng nhập đã tồn tại', status: 400 }
+    case 'ROLE_NOT_FOUND':
+      return { code: 'ROLE_NOT_FOUND', message: 'Vai trò không tồn tại', status: 400 }
+    case 'FORBIDDEN':
+      return { code: 'FORBIDDEN', message: 'Chỉ quản trị viên hệ thống mới được gán vai trò ADMIN', status: 403 }
     default:
       return { code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 }
   }

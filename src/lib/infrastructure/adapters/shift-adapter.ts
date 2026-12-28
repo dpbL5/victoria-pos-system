@@ -163,6 +163,19 @@ export function createShiftRepository(store: ShiftAdapterStore): ShiftRepository
       })
     },
 
+    async findByIdForStaff(shiftId, staffId) {
+      return store.shift.findFirst({
+        where: {
+          id: shiftId,
+          OR: [
+            { staffId },
+            { participants: { some: { staffId } } },
+          ],
+        },
+        select: { id: true },
+      })
+    },
+
     async findManyWithCount(input) {
       const where: Record<string, unknown> = {
         openedAt: { gte: input.from, lt: input.to },

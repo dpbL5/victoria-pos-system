@@ -5,6 +5,7 @@ import { runInTransaction } from '@/lib/infrastructure/db-helpers'
 import type { HttpErrorInfo } from '@/lib/infrastructure/api-helpers'
 import type { Repositories } from '@/lib/infrastructure/repositories'
 import { repositories } from '@/lib/infrastructure/repositories'
+import { isSuperuserRole } from '@/lib/shared/permissions'
 import bcrypt from 'bcryptjs'
 
 export interface ResetUserPasswordInput {
@@ -23,6 +24,12 @@ export async function resetUserPassword(
 ): Promise<Result<ResetUserPasswordResult>> {
   const existing = await deps.user.findById(input.userId)
   if (!existing) return err('USER_NOT_FOUND')
+
+  // Chỉ ADMIN hệ thống mới được đặt lại mật khẩu tài khoản ADMIN
+  const actor = await deps.user.findById(input.staffId)
+  if (isSuperuserRole(existing.role) && !isSuperuserRole(actor?.role)) {
+    return err('FORBIDDEN')
+  }
 
   const passwordHash = await bcrypt.hash(input.newPassword, 12)
 
@@ -51,6 +58,8 @@ export function mapResetUserPasswordError(error: DomainError): HttpErrorInfo {
   switch (error.code) {
     case 'USER_NOT_FOUND':
       return { code: 'USER_NOT_FOUND', message: 'Không tìm thấy người dùng', status: 404 }
+    case 'FORBIDDEN':
+      return { code: 'FORBIDDEN', message: 'Chỉ quản trị viên hệ thống mới được đặt lại mật khẩu tài khoản ADMIN', status: 403 }
     default:
       return { code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 }
   }

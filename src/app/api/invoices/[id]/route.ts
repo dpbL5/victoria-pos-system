@@ -9,6 +9,7 @@ import {
   ERR_UNAUTHORIZED,
   ERR_FORBIDDEN,
   ERR_CSRF,
+  ERR_RATE_LIMITED,
 } from '@/lib/infrastructure/api-helpers'
 
 export async function GET(
@@ -156,6 +157,7 @@ export async function DELETE(
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     if (message === 'FORBIDDEN') return apiError({ code: 'FORBIDDEN', message: 'Chỉ quản trị viên được xoá hoá đơn', status: 403 })
     console.error('DELETE /api/invoices/[id] error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })

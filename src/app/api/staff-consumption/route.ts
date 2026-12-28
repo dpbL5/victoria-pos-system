@@ -14,6 +14,7 @@ import {
   ERR_UNAUTHORIZED,
   ERR_FORBIDDEN,
   ERR_CSRF,
+  ERR_RATE_LIMITED,
 } from '@/lib/infrastructure/api-helpers'
 
 const consumeSchema = z.object({
@@ -62,6 +63,7 @@ export async function POST(request: NextRequest) {
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     console.error('POST /api/staff-consumption error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })
   }

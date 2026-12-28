@@ -148,6 +148,9 @@ export async function POST(request: NextRequest) {
     if (message === 'CSRF_MISMATCH') {
       return NextResponse.json({ success: false, error: 'Yêu cầu không hợp lệ (CSRF)' }, { status: 403 })
     }
+    if (message === 'RATE_LIMITED') {
+      return NextResponse.json({ success: false, error: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.' }, { status: 429 })
+    }
     console.error('POST /api/customers error:', error)
     return NextResponse.json({ success: false, error: 'Lỗi máy chủ' }, { status: 500 })
   }

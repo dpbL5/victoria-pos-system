@@ -42,7 +42,7 @@ export async function renamePlayer(
   if (!canRenameAny) {
     const isOwner = session.staffId === staffId
     const isParticipant = session.shiftId
-      ? Boolean(await deps.shift.findByIdAccess(session.shiftId))
+      ? Boolean(await deps.shift.findByIdForStaff(session.shiftId, staffId))
       : false
     if (!isOwner && !isParticipant) return err('FORBIDDEN')
   }

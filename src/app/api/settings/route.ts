@@ -11,6 +11,7 @@ import {
   ERR_UNAUTHORIZED,
   ERR_FORBIDDEN,
   ERR_CSRF,
+  ERR_RATE_LIMITED,
 } from '@/lib/infrastructure/api-helpers'
 
 const updateSchema = z.object({
@@ -25,9 +26,20 @@ const NUMERIC_SETTINGS = {
   [SETTING_KEYS.MEMBERSHIP_HOLD_FEE_PER_MONTH]: { min: 0, max: 1_000_000_000, message: 'Phí bảo lưu phải là số nguyên không âm' },
 } as const
 
+// Đọc cài đặt hệ thống: màn Thêm (admin) + các luồng hội viên cần phí locker/bảo lưu
+const SETTINGS_READ_PERMISSIONS = [
+  'settings.edit',
+  'memberships.register',
+  'memberships.renew',
+  'memberships.hold',
+]
+
 export async function GET(request: NextRequest) {
   try {
-    await requireAuth()
+    const auth = await requireAuth()
+    if (!userHasPermission(auth, ...SETTINGS_READ_PERMISSIONS)) {
+      return apiError(ERR_FORBIDDEN)
+    }
     const key = request.nextUrl.searchParams.get('key')
 
     if (key) {
@@ -80,6 +92,7 @@ export async function PUT(request: NextRequest) {
     const message = (error as Error).message
     if (message === 'UNAUTHORIZED') return apiError(ERR_UNAUTHORIZED)
     if (message === 'CSRF_MISMATCH') return apiError(ERR_CSRF)
+    if (message === 'RATE_LIMITED') return apiError(ERR_RATE_LIMITED)
     console.error('PUT /api/settings error:', error)
     return apiError({ code: 'UNKNOWN', message: 'Lỗi máy chủ', status: 500 })
   }

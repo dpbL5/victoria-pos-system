@@ -9,8 +9,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   try {
     user = await requireAuth()
-  } catch {
-    redirect('/login')
+  } catch (error) {
+    // Chỉ phiên không hợp lệ mới về /login — lỗi DB tạm thời không được đá user
+    // đang đăng nhập ra ngoài (nhiều thiết bị cùng gọi DB dễ gặp timeout).
+    if ((error as Error).message === 'UNAUTHORIZED') {
+      redirect('/login')
+    }
+    throw error
   }
 
   // "Chưa phân vai" (hoặc role không có quyền module nào) — hiển thị màn hình

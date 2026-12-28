@@ -1,6 +1,6 @@
 // ── POST /api/auth/login ───────────────────────────────
 import { NextRequest, NextResponse } from "next/server";
-import { createSession } from "@/lib/shared/auth";
+import { createSession, isSecureRequest } from "@/lib/shared/auth";
 import { repositories } from "@/lib/infrastructure/repositories";
 import { loginSchema } from "@/lib/users";
 import bcrypt from "bcryptjs";
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
       fullName: user.fullName,
       roleId: user.roleId,
       roleName: user.role?.name ?? null,
-    });
+    }, isSecureRequest(request));
 
     return NextResponse.json({
       success: true,

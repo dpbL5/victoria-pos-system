@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requirePermission, requireAuth } from '@/lib/shared/auth'
+import { requirePermission, requireAuth, userHasPermission } from '@/lib/shared/auth'
 import { validateCSRF } from '@/lib/shared/csrf'
 import {
   createMembershipPlan,
@@ -8,10 +8,20 @@ import {
 import { repositories } from '@/lib/infrastructure/repositories'
 import { createMembershipPlanSchema } from '@/lib/memberships'
 import { apiError, resultToResponse, ERR_UNAUTHORIZED, ERR_FORBIDDEN, ERR_CSRF } from '@/lib/infrastructure/api-helpers'
+import { groupPermissionKeys } from '@/lib/shared/permissions'
+
+// Đọc gói hội viên: màn Hội viên/Gói hội viên + chi tiết khách hàng (gia hạn)
+const PLAN_READ_PERMISSIONS = [
+  ...groupPermissionKeys('customers'),
+  ...groupPermissionKeys('memberships'),
+]
 
 export async function GET() {
   try {
-    await requireAuth()
+    const auth = await requireAuth()
+    if (!userHasPermission(auth, ...PLAN_READ_PERMISSIONS)) {
+      return apiError(ERR_FORBIDDEN)
+    }
 
     const plans = await repositories.membershipPlan.findMany()
 

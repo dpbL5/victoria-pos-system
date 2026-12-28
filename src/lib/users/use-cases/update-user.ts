@@ -5,6 +5,7 @@ import { runInTransaction } from '@/lib/infrastructure/db-helpers'
 import type { HttpErrorInfo } from '@/lib/infrastructure/api-helpers'
 import type { Repositories } from '@/lib/infrastructure/repositories'
 import { repositories } from '@/lib/infrastructure/repositories'
+import { isSuperuserRole } from '@/lib/shared/permissions'
 import type { UserListItem } from '../ports'
 
 export interface UpdateUserInput {
@@ -26,6 +27,34 @@ export async function updateUser(
 ): Promise<Result<UpdateUserResult>> {
   const existing = await deps.user.findById(input.userId)
   if (!existing) return err('USER_NOT_FOUND')
+
+  const actor = await deps.user.findById(input.staffId)
+  const actorIsSuperuser = isSuperuserRole(actor?.role)
+  const existingIsSuperuser = isSuperuserRole(existing.role)
+
+  // Chỉ ADMIN hệ thống mới được sửa / đổi vai trò tài khoản ADMIN
+  if (existingIsSuperuser && !actorIsSuperuser) return err('FORBIDDEN')
+
+  let nextIsSuperuser = existingIsSuperuser
+  if (input.roleId !== undefined) {
+    if (input.roleId === null) {
+      nextIsSuperuser = false
+    } else {
+      const nextRole = await deps.role.findById(input.roleId)
+      if (!nextRole) return err('ROLE_NOT_FOUND')
+      nextIsSuperuser = nextRole.key === 'ADMIN'
+      // Chỉ ADMIN hệ thống mới được gán vai trò ADMIN
+      if (nextIsSuperuser && !actorIsSuperuser) return err('FORBIDDEN')
+    }
+  }
+
+  // Chặn hạ / vô hiệu hoá ADMIN đang hoạt động cuối cùng
+  const removesActiveAdmin = existingIsSuperuser && existing.isActive
+    && (!nextIsSuperuser || input.isActive === false)
+  if (removesActiveAdmin) {
+    const otherAdmins = await deps.user.countActiveAdminsExcluding(input.userId)
+    if (otherAdmins === 0) return err('LAST_ADMIN')
+  }
 
   // Chặn vô hiệu hoá nhân viên đang tham gia ca mở
   if (input.isActive === false) {
@@ -78,6 +107,12 @@ export function mapUpdateUserError(error: DomainError): HttpErrorInfo {
   switch (error.code) {
     case 'USER_NOT_FOUND':
       return { code: 'USER_NOT_FOUND', message: 'Không tìm thấy người dùng', status: 404 }
+    case 'ROLE_NOT_FOUND':
+      return { code: 'ROLE_NOT_FOUND', message: 'Vai trò không tồn tại', status: 400 }
+    case 'FORBIDDEN':
+      return { code: 'FORBIDDEN', message: 'Chỉ quản trị viên hệ thống mới được quản lý tài khoản ADMIN', status: 403 }
+    case 'LAST_ADMIN':
+      return { code: 'LAST_ADMIN', message: 'Phải giữ lại ít nhất một quản trị viên', status: 409 }
     case 'USER_IN_OPEN_SHIFT':
       return {
         code: 'USER_IN_OPEN_SHIFT',

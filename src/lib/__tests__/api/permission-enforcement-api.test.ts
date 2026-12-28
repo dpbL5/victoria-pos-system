@@ -38,7 +38,9 @@ vi.mock('@/lib/shared/auth', () => {
   }
 })
 
+import { requireMutationAuth } from '@/lib/shared/auth'
 import { POST as sessionsPost } from '@/app/api/sessions/route'
+import { GET as customerDetailGet, POST as customerDetailPost } from '@/app/api/customers/[id]/route'
 import { POST as checkoutPost } from '@/app/api/sessions/[id]/checkout/route'
 import { POST as retailPost } from '@/app/api/retail-sales/route'
 import { POST as bookingsPost } from '@/app/api/bookings/route'
@@ -149,5 +151,22 @@ describe('enforcement quyền trên route vận hành', () => {
       params: { id: SESSION_ID, playerId: 'player-1' },
     })
     expect(status).not.toBe(403)
+  })
+
+  it('GET /api/customers/[id]: thiếu quyền → 403', async () => {
+    const req = new NextRequest('http://localhost/api/customers/c1', { method: 'GET' })
+    const res = await customerDetailGet(req, { params: Promise.resolve({ id: 'c1' }) })
+    expect(res.status).toBe(403)
+  })
+
+  it('POST /api/customers/[id]: thiếu quyền customers.edit → 403', async () => {
+    const { status } = await invoke(customerDetailPost, { body: {}, params: { id: 'c1' } })
+    expect(status).toBe(403)
+  })
+
+  it('POST /api/sessions: RATE_LIMITED từ requireMutationAuth → 429 (không phải 500)', async () => {
+    vi.mocked(requireMutationAuth).mockRejectedValueOnce(new Error('RATE_LIMITED'))
+    const { status } = await invoke(sessionsPost, { body: {} })
+    expect(status).toBe(429)
   })
 })

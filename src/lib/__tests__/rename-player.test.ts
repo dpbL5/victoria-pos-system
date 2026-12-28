@@ -71,12 +71,7 @@ function resetMocks() {
   vi.clearAllMocks()
   fakeStore.session.findUnique.mockResolvedValue(makeActiveSession())
   fakeStore.sessionPlayer.update.mockResolvedValue({})
-  fakeStore.shift.findUnique.mockResolvedValue({
-    id: 'shift-1',
-    staffId: 'staff-2',
-    status: 'OPEN',
-    participants: [{ staffId: 'staff-2' }],
-  })
+  fakeStore.shift.findFirst.mockResolvedValue(null)
 }
 
 describe('renamePlayer', () => {
@@ -109,6 +104,24 @@ describe('renamePlayer', () => {
   it('STAFF là owner vẫn được đổi tên (không cần check ca)', async () => {
     fakeStore.session.findUnique.mockResolvedValue({ ...makeActiveSession(), shiftId: null })
     const result = await renamePlayer({ sessionId: 'sess-1', playerId: 'player-1', staffId: 'staff-1', canRenameAny: false, name: 'Lan' }, repos)
+    expect(result.ok).toBe(true)
+  })
+
+  it('STAFF không tham gia ca của phiên → FORBIDDEN (IDOR)', async () => {
+    const result = await renamePlayer({ sessionId: 'sess-1', playerId: 'player-1', staffId: 'staff-3', canRenameAny: false, name: 'Lan' }, repos)
+    expect(result).toEqual({ ok: false, error: { code: 'FORBIDDEN' } })
+    // findByIdForStaff phải lọc theo đúng staffId — không được coi "ca tồn tại" là tham gia
+    expect(fakeStore.shift.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'shift-1',
+        OR: expect.arrayContaining([{ participants: { some: { staffId: 'staff-3' } } }]),
+      }),
+    }))
+  })
+
+  it('STAFF tham gia ca của phiên được đổi tên dù không phải owner', async () => {
+    fakeStore.shift.findFirst.mockResolvedValue({ id: 'shift-1' })
+    const result = await renamePlayer({ sessionId: 'sess-1', playerId: 'player-1', staffId: 'staff-3', canRenameAny: false, name: 'Lan' }, repos)
     expect(result.ok).toBe(true)
   })
 
